@@ -114,7 +114,7 @@ impl Machine {
         Ok(Self {
             config: chat::project(
                 v,
-                "id name ownerId host user port jumps keyId properties gpuDevices sandbox legacyPoolId",
+                "id name ownerId host user port jumps keyId properties gpuDevices sandbox legacyPoolId poolId",
             ),
             device: device(v),
             owner: owner.into(),
@@ -173,7 +173,12 @@ impl Machine {
     ) -> Result<(Scratch, Command)> {
         let pins = self.pins(&store.db)?;
         let dir = Scratch::new()?;
-        let pool = text(&self.config, "legacyPoolId");
+        let pool = text(&self.config, "poolId");
+        let pool = if pool.is_empty() {
+            text(&self.config, "legacyPoolId")
+        } else {
+            pool
+        };
         let (purpose, target) = if pool.is_empty() {
             ("machine", text(&self.config, "id"))
         } else {

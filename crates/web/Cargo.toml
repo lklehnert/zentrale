@@ -24,6 +24,6 @@ web-sys = { version = "=0.3.107", features = [
     "HtmlIFrameElement", "AbortController", "AbortSignal", "HtmlImageElement", "ScrollIntoViewOptions", "ScrollLogicalPosition", "Selection", "HtmlDialogElement", "HtmlFormElement", "FormData", "Event", "HtmlButtonElement","HtmlSelectElement","SubmitEvent","ClipboardEvent","DataTransfer","Navigator","Clipboard",
     "Crypto", "CssStyleDeclaration", "Document", "EventTarget", "Headers",
     "HtmlAnchorElement", "HtmlElement", "HtmlTextAreaElement", "KeyboardEvent", "KeyboardEventInit", "EventInit", "ValidityState",
-    "Location", "Storage", "Url", "MediaQueryList", "MessageEvent", "MutationObserver", "MutationObserverInit", "Request", "RequestInit", "Response",
+    "Location", "Storage", "Url", "MediaQueryList", "MessageEvent", "MutationObserver", "MutationObserverInit", "MutationRecord", "Request", "RequestInit", "Response",
     "WebSocket", "Window",
 ] }

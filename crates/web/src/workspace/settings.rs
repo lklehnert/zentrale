@@ -3,6 +3,7 @@ mod domainshare;
 mod overview;
 mod search;
 mod storage;
+pub(super) use overview::list_row;
 pub(super) use overview::{connection_list, connection_row, open as overview};
 pub(super) use search::open as web_search;
 mod vpn;

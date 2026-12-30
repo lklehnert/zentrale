@@ -135,6 +135,50 @@ try {
         data: { query, variables },
       })
     ).json();
+  await Promise.all([
+    page.waitForResponse(
+      (response) => response.request().postDataJSON()?.query === "machines",
+    ),
+    page.goto("/#/settings/personal/machines/pools"),
+  ]);
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  // The pool row actions are rendered on the GPUI canvas.
+  await page.mouse.click(1090, 264);
+  const pool = page.locator("#panel");
+  await expect(pool.locator(".connection-row")).toHaveCount(2);
+  const worker = pool.locator(".connection-row").filter({ hasText: "Worker" });
+  const spare = pool.locator(".connection-row").filter({ hasText: "Spare" });
+  await expect(worker).toContainText("Wird geprüft");
+  await expect(spare).toContainText("Ausstehend");
+  await page.screenshot({ path: "/tmp/zentrale-pool-probe.png" });
+  await expect(worker).toContainText("Bereit", { timeout: 10000 });
+  await expect(spare).toContainText("Keine SSH-Verbindung", { timeout: 10000 });
+  await expect(pool.locator("#controls [role=status]")).toHaveText(
+    "Verbindungstest abgeschlossen.",
+  );
+  await page.keyboard.press("Escape");
+  await expect(pool).toBeHidden();
+  await page.mouse.click(1054, 264);
+  const monaco = page.locator(".pool-config-editor .monaco-editor");
+  await expect(monaco).toBeVisible({ timeout: 20000 });
+  await page.screenshot({ path: "/tmp/zentrale-pool-editor.png" });
+  const poolDocument = pool.locator('textarea[name="input.yaml"]');
+  await expect(poolDocument).toHaveValue(/member_ids:[\s\S]*worker/);
+  await monaco.locator(".view-lines").click();
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.insertText("# Browser fixture\n");
+  await expect(poolDocument).toHaveValue(/^# Browser fixture/);
+  await pool.getByRole("button", { name: "Speichern", exact: true }).click();
+  await expect(pool).toBeHidden();
+  expect(
+    (await api("poolConfiguration", { id: "pool" })).poolConfiguration.yaml,
+  ).toMatch(/^# Browser fixture/);
+  await page.goto("/#/chats/" + chat);
   expect((await ctx.request.get("/ide/" + chat + "/invalid/")).status()).toBe(
     404,
   );

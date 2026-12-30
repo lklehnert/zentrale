@@ -66,6 +66,7 @@ type Result<T> = std::result::Result<T, Error>;
 #[derive(Debug)]
 enum Error {
     Invalid(&'static str),
+    InvalidDetail(String),
     ActionRequired(&'static str),
     Session,
     Internal,
@@ -93,6 +94,7 @@ impl Error {
     fn message(&self) -> &'static str {
         match self {
             Self::Invalid(s) | Self::ActionRequired(s) => s,
+            Self::InvalidDetail(_) => "Ungültige Eingabe.",
             Self::Session => "Anmeldung erforderlich",
             Self::Internal => "Interner Fehler",
             Self::StorageBusy => "Der Speicher ist vorübergehend belegt.",
@@ -106,11 +108,17 @@ impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let code = match self {
             Self::Session => Status::UNAUTHORIZED,
-            Self::Invalid(_) | Self::ActionRequired(_) => Status::BAD_REQUEST,
+            Self::Invalid(_) | Self::InvalidDetail(_) | Self::ActionRequired(_) => {
+                Status::BAD_REQUEST
+            }
             Self::Internal => Status::INTERNAL_SERVER_ERROR,
             Self::StorageBusy | Self::EvidenceUnavailable => Status::SERVICE_UNAVAILABLE,
         };
-        (code, Json(json!({"message":self.message()}))).into_response()
+        let message = match &self {
+            Self::InvalidDetail(detail) => detail,
+            _ => self.message(),
+        };
+        (code, Json(json!({"message":message}))).into_response()
     }
 }
 fn text<'a>(v: &'a Value, k: &str) -> &'a str {
@@ -424,16 +432,15 @@ async fn api(
             if let Some(data)=chat::read(&store.db,&user,&req)?{return Ok(data)}
             let deleted=req.query=="deleteConversation";
             let permissions=deleted||matches!(req.query.as_str(),"setModelPresetPolicy"|"saveUser"|"setHumanizer"|"setTargetGrants"|"trustHostKey"|"deleteSSHKey"|"saveMachine"|"savePool"|"deleteResource");
-            let (data, job)=chat::write(&mut store,&user,req,&app.turns,app.issuer())?;
+            let (data, jobs)=chat::write(&mut store,&user,req,&app.turns,app.issuer())?;
+            // Signal the runners in write order, including when a client disconnects.
+            for (agent, interrupt) in jobs {
+                turns::wake(app.clone(), agent, interrupt);
+            }
             drop(store);
             if permissions{app.permissions.send_replace(());}
             if deleted{app.cleanup.notify_one();}
             app.changed.send_replace(());
-            // A disconnected client drops the HTTP future, but the committed
-            // write and its wakeup must finish together on the blocking task.
-            if let Some((agent, interrupt)) = job {
-                turns::wake(app, agent, interrupt);
-            }
             Ok(data)
         }
     }).await?;
@@ -471,6 +478,58 @@ async fn send(socket: &mut WebSocket, body: String) -> Result<()> {
     .map_err(|_| Error::Session)?
     .map_err(|_| Error::Session)
 }
+
+async fn pool_test(
+    State(app): State<App>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Result<Response> {
+    if !app.same_origin(&headers) {
+        return Ok(Status::FORBIDDEN.into_response());
+    }
+    let peers = {
+        let store = app.store()?;
+        let user = app.require(&store.db, &headers)?;
+        targets::probes(&store.db, &user, "pool", &id)
+    };
+    Ok(ws
+        .max_message_size(1024)
+        .max_frame_size(1024)
+        .on_upgrade(move |mut socket| async move {
+            let check = async {
+                let peers = match peers {
+                    Ok(peers) => peers,
+                    Err(error) => {
+                        return send(&mut socket, json!({"error":error.message()}).to_string())
+                            .await;
+                    }
+                };
+                let members: Vec<_> = peers
+                    .iter()
+                    .map(|p| chat::project(p, "name host"))
+                    .collect();
+                send(&mut socket, json!({"members":members}).to_string()).await?;
+                for (index, peer) in peers.iter().enumerate() {
+                    send(&mut socket, json!({"index":index}).to_string()).await?;
+                    let result = tokio::select! {
+                        biased;
+                        _ = socket.recv() => return Ok(()),
+                        result = workspace::probe(&app, peer, true) => result,
+                    };
+                    app.require(&app.store()?.db, &headers)?;
+                    send(
+                        &mut socket,
+                        json!({"index":index,"result":result}).to_string(),
+                    )
+                    .await?;
+                }
+                Ok(())
+            };
+            let _ = check.await;
+        }))
+}
+
 async fn listen(app: App, mut socket: WebSocket, token: String, account: Value) -> Result<()> {
     let mut queries = HashMap::<String, Request>::new();
     let mut changes = app.changed.subscribe();
@@ -554,6 +613,7 @@ async fn assets(State(app): State<App>, headers: HeaderMap, uri: Uri) -> Respons
             | "/app"
             | "/terminal.js"
             | "/office-runtime.js"
+            | "/pool-editor.js"
     ) && ![
         "/app/",
         "/icons/",
@@ -772,6 +832,7 @@ async fn serve() -> database::Result<()> {
     let router = Router::new()
         .route("/api", post(api))
         .route("/events", get(events))
+        .route("/pool-test/{id}", get(pool_test))
         .route("/auth/oidc/start", get(oidc::start))
         .route(oidc::CALLBACK, get(oidc::callback))
         .route(provider_login::CALLBACK, get(provider_login::callback))

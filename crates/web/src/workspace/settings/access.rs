@@ -314,7 +314,7 @@ fn machine_row(section: Section, data: &Rc<Value>, owner: &str, item: Value) -> 
                 Glyph::Activity,
                 move || {
                     if pool {
-                        machines::probe_pool(&target, scope.clone())
+                        machines::probe_pool(&target)
                     } else {
                         machines::probe(&target, scope.clone())
                     }

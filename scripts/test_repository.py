@@ -267,6 +267,8 @@ LogLevel ERROR
             serve = root / "serve"
             serve.write_text(f"""#!/bin/sh
 case "$SSH_ORIGINAL_COMMAND" in
+"printf 'Zentrale SSH ready"*) test ! -f {root}/slow-pool || sleep 2
+  exec /bin/sh -c "$SSH_ORIGINAL_COMMAND" ;;
 "git-upload-pack '{repo}'") exec git-upload-pack {repo} ;;
 "git-receive-pack '{repo}'") exec git-receive-pack {repo} ;;
 *) exit 1 ;;
@@ -399,10 +401,43 @@ esac
             with self.assertRaises(ValueError):
                 pool_members(["spare"])
             pool_members(["worker"])
-            self.api("deleteResource", kind="machine", id="spare")
+            source = self.api("poolConfiguration", id="pool")["poolConfiguration"]["yaml"]
+            authored = "# Worker pool\n" + source
+            self.api("savePool", input=dict(ownerId="initial-admin", id="pool", keyId=gateway["id"], yaml=authored))
+            self.assertEqual(self.api("poolConfiguration", id="pool")["poolConfiguration"],
+                             {"keyId": gateway["id"], "yaml": authored})
+            overridden = self.api("testPool", id="pool")["testPool"]["machines"][0]
+            self.assertFalse(overridden["connected"])
+            self.api("savePool", input=dict(ownerId="initial-admin", id="pool", keyId=key["id"], yaml=authored))
+            self.assertTrue(self.api("testPool", id="pool")["testPool"]["machines"][0]["worker"])
+            with self.assertRaises(ValueError):
+                self.api("savePool", input=dict(ownerId="initial-admin", id="pool", yaml="name: ["))
+            self.assertEqual(self.api("poolConfiguration", id="pool")["poolConfiguration"]["yaml"], authored)
+            self.api("savePool", input=dict(ownerId="initial-admin", id="pool", keyId=None, yaml=authored))
+            inline = f"""name: Inline pool
+known_hosts: |
+  {line}
+machines:
+  - id: worker
+    name: Worker
+    host: {HOST}
+    port: {endpoint}
+    user: {user}
+    properties: [GPU]
+"""
+            self.api("savePool", input=dict(ownerId="initial-admin", id="inline", keyId=key["id"], yaml=inline))
+            self.assertTrue(self.api("testPool", id="inline")["testPool"]["machines"][0]["worker"])
+            self.assertEqual(self.api("poolConfiguration", id="inline")["poolConfiguration"]["yaml"], inline)
+            self.api("deleteResource", kind="pool", id="inline")
             if os.environ.get("ZENTRALE_TEST_BROWSER"):
-                subprocess.run(["node", "frontend/scripts/repository.mjs", self.base, chat],
-                               check=True, timeout=90)
+                pool_members(["worker", "spare"])
+                (root/"slow-pool").touch()
+                try:
+                    subprocess.run(["node", "frontend/scripts/repository.mjs", self.base, chat],
+                                   check=True, timeout=90)
+                finally:
+                    (root/"slow-pool").unlink()
+            self.api("deleteResource", kind="machine", id="spare")
             # Only the shell instruction needs the selected worker.
             plain = self.api("createConversation", requireVpn=True)["createConversation"]["id"]
             placement = dict(id=plain, target="machine:worker")
@@ -542,8 +577,35 @@ esac
             self.assertTrue((root/"cleared").exists())
             with self.assertRaises(ValueError):
                 self.api("deleteSSHKey", personal=True, id=key["id"])
-            self.api("setConversationTarget", id=chat, target="")
-            for kind, name in [("pool","pool"), ("machine","worker"), ("machine","gateway")]:
+            # Deleting a selected pool pauses the running turn and retains its disk.
+            (root/"cleared").unlink()
+            plain = chat
+            tracked, = workspaces()
+            model.waiting.clear()
+            model.release.clear()
+            model.ended.clear()
+            self.api("submitInput", id="delete-pool-active", agentId=chat, mode="steer",
+                     text="Wait for revocation")
+            self.assertTrue(model.waiting.wait(timeout=12))
+            self.api("submitInput", id="delete-pool-queued", agentId=chat, mode="queue",
+                     text="Keep this instruction queued")
+            self.api("deleteResource", kind="pool", id="pool")
+            wait_state("stopped")
+            self.assertEqual(self.api("placement", id=chat)["agent"]["preferredTarget"], "")
+            model.release.set()
+            self.assertTrue(model.ended.wait(timeout=5))
+            for _ in range(100):
+                if not profiles():
+                    break
+                time.sleep(.05)
+            self.assertFalse(profiles())
+            stopped = self.api("conversation", id=chat)["conversation"]
+            self.assertEqual(stopped["agent"]["status"], "stopped")
+            self.assertEqual({entry["id"]: entry["status"] for entry in stopped["agentInputs"]},
+                             {"delete-pool-active": "paused", "delete-pool-queued": "paused"})
+            self.assertEqual(workspaces(), [tracked])
+            self.assertEqual(self.api("workspaceUsage", id=tracked["id"])["workspaceUsage"]["bytes"], 65536)
+            for kind, name in [("machine","worker"), ("machine","gateway")]:
                 self.api("deleteResource", kind=kind, id=name)
             self.api("deleteSSHKey", personal=True, id=key["id"])
             before_unplaced = len(model.requests)

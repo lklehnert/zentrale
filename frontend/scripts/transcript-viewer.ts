@@ -40,7 +40,13 @@ async function template() {
         {
           name: "zentrale-transcript-entry",
           resolveId(id) {
-            if (id === "/terminal.js" || id === "/office-runtime.js")
+            if (
+              [
+                "/terminal.js",
+                "/office-runtime.js",
+                "/pool-editor.js",
+              ].includes(id)
+            )
               return liveModule;
             return id === entry ? virtualEntry : undefined;
           },

@@ -22,7 +22,7 @@ use std::cell::{Cell, RefCell};
 use wasm_bindgen::{JsCast, closure::Closure};
 use wasm_bindgen_futures::spawn_local;
 use web_sys::{
-    HtmlButtonElement, HtmlElement, KeyboardEvent, MutationObserver, MutationObserverInit,
+    HtmlButtonElement, HtmlElement, KeyboardEvent, MutationObserver, MutationObserverInit, js_sys,
 };
 
 thread_local! {
@@ -104,8 +104,20 @@ pub(super) fn mount() {
         return;
     }
     let host = panel();
-    let redraw = Closure::<dyn Fn()>::new(|| {
-        if is_open() || inline() || in_settings() {
+    let redraw = Closure::<dyn Fn(js_sys::Array)>::new(|records: js_sys::Array| {
+        let changed = records.iter().any(|record| {
+            let record: web_sys::MutationRecord = record.unchecked_into();
+            let node = record.target();
+            let element = node
+                .as_ref()
+                .and_then(|node| node.dyn_ref::<web_sys::Element>())
+                .cloned()
+                .or_else(|| node.and_then(|node| node.parent_element()));
+            element
+                .and_then(|node| node.closest("[data-dom-editor]").ok().flatten())
+                .is_none()
+        });
+        if changed && (is_open() || inline() || in_settings()) {
             refresh();
         }
     });
@@ -509,6 +521,12 @@ fn view(dialog: Dialog, window: &mut Window, cx: &mut App) -> Dialog {
     }
     let host = panel();
     let width = if host
+        .query_selector(".pool-config-editor")
+        .unwrap()
+        .is_some()
+    {
+        960.
+    } else if host
         .query_selector(".preview, .git-review, textarea[name=yaml]")
         .unwrap()
         .is_some()

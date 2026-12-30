@@ -160,8 +160,7 @@ pub fn control(db: &Connection, agent: &str, action: &str, id: &str) -> Result<(
     }
     let tx = db.unchecked_transaction()?;
     if action == "stopAgent" {
-        tx.execute("UPDATE work_queue SET data=json_set(data,'$.status','paused') WHERE kind='agent_input' AND parent_id=? AND state IN ('active','pending','queued')",[agent])?;
-        status(&tx, agent, "stopped", "")?;
+        pause(&tx, agent)?;
     } else {
         tx.execute("UPDATE work_queue SET data=json_set(data,'$.status',CASE WHEN data->>'deliveredAt'<>? THEN 'active' WHEN data->>'mode'='queue' THEN 'queued' ELSE 'pending' END) WHERE kind='agent_input' AND parent_id=? AND state IN ('paused','blocked')",[chat::ZERO,agent])?;
         status(&tx, agent, "idle", "")?;
@@ -169,15 +168,30 @@ pub fn control(db: &Connection, agent: &str, action: &str, id: &str) -> Result<(
     tx.commit()?;
     Ok(())
 }
-fn status(db: &Connection, agent: &str, state: &str, error: &str) -> Result<()> {
-    progress(db, agent, state, error, "")
+
+pub fn pause(db: &Connection, agent: &str) -> Result<()> {
+    db.execute(
+        "UPDATE work_queue SET data=json_set(data,'$.status','paused')
+         WHERE kind='agent_input' AND parent_id=? AND state IN ('active','pending','queued')",
+        [agent],
+    )?;
+    status(db, agent, "stopped", "")
 }
 
-fn progress(db: &Connection, agent: &str, state: &str, error: &str, phase: &str) -> Result<()> {
+fn status(db: &Connection, agent: &str, state: &str, error: &str) -> Result<()> {
     db.execute(
-        "UPDATE conversations SET data=json_set(data,'$.status',?,'$.error',?,'$.runPhase',?)
+        "UPDATE conversations SET data=json_set(data,'$.status',?,'$.error',?,'$.runPhase','')
          WHERE kind='agent' AND id=?",
-        [state, error, phase, agent],
+        [state, error, agent],
+    )?;
+    Ok(())
+}
+
+fn running_phase(db: &Connection, agent: &str, phase: &str) -> Result<()> {
+    db.execute(
+        "UPDATE conversations SET data=json_set(data,'$.runPhase',?)
+         WHERE kind='agent' AND id=? AND state='running'",
+        [phase, agent],
     )?;
     Ok(())
 }
@@ -472,20 +486,20 @@ async fn run(
                     ),
                     Update::Retry => {
                         publish(app, agent, &response, &model_name, brand, Live::Cancelled);
-                        progress(&app.store()?.db, agent, "running", "", "retrying_turn")?;
+                        running_phase(&app.store()?.db, agent, "retrying_turn")?;
                         app.changed.send_replace(());
                     }
                     Update::Resuming => {
                         response = id()?;
-                        status(&app.store()?.db, agent, "running", "")?;
+                        running_phase(&app.store()?.db, agent, "")?;
                         app.changed.send_replace(());
                     }
                     Update::VmStarting => {
-                        progress(&app.store()?.db, agent, "running", "", "starting_vm")?;
+                        running_phase(&app.store()?.db, agent, "starting_vm")?;
                         app.changed.send_replace(());
                     }
                     Update::Next => {
-                        status(&app.store()?.db, agent, "running", "")?;
+                        running_phase(&app.store()?.db, agent, "")?;
                         publish(app, agent, &response, &model_name, brand, Live::Cancelled);
                         response = id()?;
                     }

@@ -54,7 +54,7 @@ pub(in crate::workspace) fn connection_row(
     actions
 }
 
-pub(super) fn list_row(list: &Element) -> (Element, Element) {
+pub(in crate::workspace) fn list_row(list: &Element) -> (Element, Element) {
     let item = append(list, "article", "");
     item.set_class_name("connection-row");
     let header = append(&item, "header", "");

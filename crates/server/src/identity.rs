@@ -219,9 +219,9 @@ fn fingerprint(key: &str) -> Result<String> {
 pub fn keyring(db: &Connection, owner: &str) -> Result<Value> {
     let keys=chat::rows(db,
         "SELECT json_set(k.data,'$.canDelete',json(CASE WHEN EXISTS(
-           SELECT 1 FROM targets t WHERE t.kind='machine' AND t.data->>'keyId'=k.data->>'id')
+           SELECT 1 FROM targets t WHERE t.kind IN ('machine','pool') AND t.data->>'keyId'=k.data->>'id')
            THEN 'false' ELSE 'true' END), '$.usages',json((SELECT json_group_array(json_object(
-              'kind','machine','name',t.data->>'name')) FROM targets t WHERE t.kind='machine'
+              'kind',t.kind,'name',t.data->>'name')) FROM targets t WHERE t.kind IN ('machine','pool')
               AND t.owner_id=k.owner_id AND t.data->>'keyId'=k.data->>'id')))
          FROM targets k WHERE k.kind='ssh_key_name' AND k.id LIKE 'native-ssh/%' AND k.owner_id=? ORDER BY k.created_at",[owner])?;
     let hosts = chat::rows(

@@ -177,6 +177,7 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
     let query = request.query.as_str();
     let data = match query {
         "machines" | "sshKeys" => targets::machines(db, user, args["personal"] == true)?,
+        "poolConfiguration" => json!({query:targets::configuration(db, user, id)?}),
         "usageSummary" => usage::summary(db, caller, id)?,
         "privateTargets" => {
             let mut limits = workspace::placement(db, user)?;
@@ -322,7 +323,7 @@ pub fn write(
     request: Request,
     runner: &turns::Runner,
     issuer: &str,
-) -> Result<(Value, Option<(String, bool)>)> {
+) -> Result<(Value, Vec<(String, bool)>)> {
     let Request {
         query,
         variables: args,
@@ -330,13 +331,19 @@ pub fn write(
     let caller = text(user, "id");
     let db = &store.db;
     let get = |key| text(&args, key);
-    let mut wake = None;
+    let mut wake = Vec::new();
     let data = match query.as_str() {
         "generateSSHKey" | "trustHostKey" | "deleteSSHKey" | "renameSSHKey" => {
             identity::manage(store, user, &query, &args)?
         }
-        "saveMachine" | "savePool" | "deleteResource" => {
-            targets::configure(db, user, &query, &args)?
+        "saveMachine" | "savePool" => targets::configure(db, user, &query, &args)?,
+        "deleteResource" => {
+            wake.extend(
+                targets::remove(db, user, &args)?
+                    .into_iter()
+                    .map(|id| (id, true)),
+            );
+            json!(true)
         }
         "conversationKeys" => identity::keys(store, caller, get("id"), args["compatible"] == true)?,
         "setHumanizer" | "savePrivateChatSettings" => {
@@ -364,13 +371,13 @@ pub fn write(
             let tx = db.unchecked_transaction()?;
             lifecycle::remove(&tx, caller, agent, args["stop"] == true)?;
             tx.commit()?;
-            wake = Some((agent.to_owned(), true));
+            wake.push((agent.to_owned(), true));
             json!(true)
         }
         "branchConversation" => {
             let key = lifecycle::branch(db, user, &args, runner)?;
             if args["text"].is_string() {
-                wake = Some((key.clone(), false))
+                wake.push((key.clone(), false));
             }
             json!({"id":key})
         }
@@ -471,7 +478,7 @@ pub fn write(
                 )?;
             tx.commit()?;
             if recoverable {
-                wake = Some((agent.into(), fresh && get("mode") == "steer"));
+                wake.push((agent.into(), fresh && get("mode") == "steer"));
             }
             json!({"id":get("id"),"agentId":source})
         }
@@ -484,7 +491,7 @@ pub fn write(
             }
             turns::control(db, agent, &query, get("id"))?;
             if query != "cancelInput" {
-                wake = Some((agent.into(), true))
+                wake.push((agent.into(), true));
             }
             json!(true)
         }

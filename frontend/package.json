@@ -10,7 +10,8 @@
     "format:check": "prettier --check ."
   },
   "dependencies": {
-    "@wterm/dom": "0.6.1"
+    "@wterm/dom": "0.6.1",
+    "monaco-editor": "0.58.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.0",

@@ -1,6 +1,9 @@
 //! A selection is a preference, never a remote allocation or a grant.
 //! Only the owner can select a target. Personal targets cannot be delegated.
 use super::*;
+use std::collections::HashSet;
+mod pool_config;
+pub use pool_config::configuration;
 
 pub fn choices(db: &Connection, user: &Value, global_only: bool) -> Result<Vec<Value>> {
     chat::rows(db,
@@ -119,16 +122,102 @@ fn references(db: &Connection, kind: &str, key: &str) -> Result<(bool, bool)> {
     )?)
 }
 
+pub fn remove(db: &Connection, user: &Value, args: &Value) -> Result<Vec<String>> {
+    let (kind, key) = (text(args, "kind"), text(args, "id"));
+    if !matches!(kind, "machine" | "pool") || !config::valid_id(key) {
+        return Err(UNKNOWN.into());
+    }
+    let tx = db.unchecked_transaction()?;
+    let data = owned(&tx, kind, key, user)?;
+    if references(&tx, kind, key)?.1 {
+        return Err("Diese Maschine wird als Jump-Host verwendet. Ändere zuerst die SSH-Route der betroffenen Maschinen.".into());
+    }
+    let mut paused = release_chats(&tx, &format!("{kind}:{key}"), None)?;
+    if kind == "machine" {
+        let owner = text(&data, "ownerId");
+        let pools = chat::rows(
+            &tx,
+            "SELECT p.data FROM targets p WHERE p.kind='pool' AND coalesce(p.owner_id,'')=?1
+             AND EXISTS (SELECT 1 FROM json_each(p.data,'$.memberIds') WHERE value=?2)",
+            [owner, key],
+        )?;
+        for mut pool in pools {
+            let members = pool["memberIds"].as_array_mut().ok_or(UNKNOWN)?;
+            members.retain(|member| member != key);
+            let _ = pool.as_object_mut().unwrap().remove("configurationYaml");
+            let id = text(&pool, "id");
+            tx.execute(
+                "UPDATE targets SET data=?2 WHERE kind='pool' AND id=?1",
+                params![id, pool],
+            )?;
+            let remaining = named_machines(&tx, &pool["memberIds"], owner)?
+                .iter()
+                .filter_map(|row| workspace::Machine::load(&tx, row).ok())
+                .map(|machine| machine.member_id())
+                .collect();
+            paused.extend(release_chats(&tx, &format!("pool:{id}"), Some(&remaining))?);
+        }
+    }
+    tx.execute("DELETE FROM targets WHERE kind=? AND id=?", [kind, key])?;
+    tx.commit()?;
+    Ok(paused)
+}
+
+fn release_chats(
+    db: &Connection,
+    target: &str,
+    remaining: Option<&HashSet<String>>,
+) -> Result<Vec<String>> {
+    let chats = chat::rows(
+        db,
+        "SELECT data FROM conversations WHERE kind='agent' AND data->>'preferredTarget'=?",
+        [target],
+    )?;
+    let mut paused = Vec::new();
+    for chat in chats {
+        let id = text(&chat, "id");
+        let preferred = text(&chat, "preferredMember");
+        let binding = if let Some(members) = remaining.filter(|members| !members.is_empty()) {
+            let member = workspaces::selected(db, id, target, preferred)?
+                .unwrap_or_else(|| preferred.to_owned());
+            (member.is_empty() || members.contains(&member)).then_some(member)
+        } else {
+            None
+        };
+        let (next_target, next_member) = binding.as_deref().map_or(("", ""), |m| (target, m));
+        if next_target != target || next_member != preferred {
+            db.execute(
+                "UPDATE conversations SET data=json_set(data,'$.preferredTarget',?2,'$.preferredMember',?3)
+                 WHERE kind='agent' AND id=?1",
+                [id, next_target, next_member],
+            )?;
+        }
+        if binding.is_none() {
+            // Release the placement association. Keep the disk inventory.
+            db.execute(
+                "UPDATE placements SET data=json_remove(data,'$.target')
+                 WHERE kind='chat_workspace' AND parent_id=?1 AND data->>'target'=?2",
+                [id, target],
+            )?;
+        }
+        if !lifecycle::imported(&chat)
+            && (text(&chat, "status") == "waiting" || lifecycle::busy(db, id)?)
+        {
+            turns::pause(db, id)?;
+            paused.push(id.to_owned());
+        }
+    }
+    Ok(paused)
+}
+
 pub fn configure(db: &Connection, user: &Value, op: &str, args: &Value) -> Result<Value> {
     let input = &args["input"];
-    let deleting = op == "deleteResource";
     let kind = match op {
         "saveMachine" => "machine",
         "savePool" => "pool",
-        "deleteResource" if matches!(text(args, "kind"), "machine" | "pool") => text(args, "kind"),
         _ => return Err(UNKNOWN.into()),
     };
-    let key = text(if deleting { args } else { input }, "id");
+    let key = text(input, "id");
     if !config::valid_id(key) {
         return Err(UNKNOWN.into());
     }
@@ -148,86 +237,66 @@ pub fn configure(db: &Connection, user: &Value, op: &str, args: &Value) -> Resul
     } else {
         (false, false)
     };
-    if deleting {
-        if !exists {
-            return Err(UNKNOWN.into());
-        }
-        if in_use || jump {
-            return Err(BUSY.into());
-        }
-        tx.execute("DELETE FROM targets WHERE kind=? AND id=?", [kind, key])?;
-    } else {
-        let owner = text(input, "ownerId");
-        if scope(user, !owner.is_empty())? != owner || exists && text(&data, "ownerId") != owner {
-            return Err(UNKNOWN.into());
-        }
-        data["id"] = key.into();
+    let owner = text(input, "ownerId");
+    if scope(user, !owner.is_empty())? != owner || exists && text(&data, "ownerId") != owner {
+        return Err(UNKNOWN.into());
+    }
+    data["id"] = key.into();
+    data["ownerId"] = owner.into();
+    if kind == "machine" {
         data["name"] = config::display_name(text(input, "name"))
             .ok_or("Ungültiger Name")?
             .into();
-        data["ownerId"] = owner.into();
-        if kind == "machine" {
-            if in_use {
-                return Err(BUSY.into());
-            }
-            // Dependent routes resolve this entry by ID on each connection.
-            // They can use updated SSH settings as long as their hop is direct.
-            if jump
-                && input["jumps"]
-                    .as_array()
-                    .is_some_and(|hops| !hops.is_empty())
-            {
-                return Err("Diese Maschine wird als Jump-Host verwendet und benötigt eine direkte SSH-Verbindung.".into());
-            }
-            config::machine(input, true).map_err(|_| "Ungültige Maschine.")?;
-            workspace::validate_machine(&tx, input)?;
-            let ring = identity::keyring(&tx, owner)?;
-            if !ring["sshKeys"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|k| k["id"] == input["keyId"])
-            {
-                return Err("Ungültiger SSH-Schlüssel.".into());
-            }
-            data.as_object_mut().unwrap().extend(chat::project(input,"host user port keyId workspaceRoot jumpHostOnly jumps properties gpuDevices singleUser containers sandbox microVMCommand").as_object().unwrap().clone());
-        } else {
-            let ids = input["memberIds"]
-                .as_array()
-                .filter(|v| !v.is_empty() && v.len() <= 128)
-                .ok_or("Bitte mindestens eine Maschine auswählen.")?;
-            let mut seen = std::collections::HashSet::new();
-            let mut members = std::collections::HashSet::new();
-            for member in ids {
-                let id = member.as_str().ok_or(UNKNOWN)?;
-                let m = owned(&tx, "machine", id, user)?;
-                if text(&m, "ownerId") != owner || m["jumpHostOnly"] == true || !seen.insert(id) {
-                    return Err(UNKNOWN.into());
-                }
-                if in_use {
-                    members.insert(workspace::Machine::load(&tx, &m)?.member_id());
-                }
-            }
-            if in_use {
-                let target = format!("pool:{key}");
-                let bound = chat::rows(
-                    &tx,
-                    "SELECT json_object('id',id,'member',data->>'preferredMember') FROM conversations
-                     WHERE kind='agent' AND data->>'preferredTarget'=?",
-                    [&target],
-                )?;
-                for chat in bound {
-                    let preferred = text(&chat, "member");
-                    let actual = workspaces::selected(&tx, text(&chat, "id"), &target, preferred)?;
-                    if !members.contains(actual.as_deref().unwrap_or(preferred)) {
-                        return Err(BUSY.into());
-                    }
-                }
-            }
-            data["memberIds"] = input["memberIds"].clone();
+        if in_use {
+            return Err(BUSY.into());
         }
-        tx.execute("INSERT INTO targets(kind,id,data,created_at) VALUES (?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data",params![kind,key,data,timestamp(&tx)?])?;
+        // Dependent routes resolve this entry by ID on each connection.
+        // They can use updated SSH settings as long as their hop is direct.
+        if jump
+            && input["jumps"]
+                .as_array()
+                .is_some_and(|hops| !hops.is_empty())
+        {
+            return Err("Diese Maschine wird als Jump-Host verwendet und benötigt eine direkte SSH-Verbindung.".into());
+        }
+        config::machine(input, true).map_err(|_| "Ungültige Maschine.")?;
+        workspace::validate_machine(&tx, input)?;
+        let ring = identity::keyring(&tx, owner)?;
+        if !ring["sshKeys"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|k| k["id"] == input["keyId"])
+        {
+            return Err("Ungültiger SSH-Schlüssel.".into());
+        }
+        data.as_object_mut().unwrap().extend(chat::project(input,"host user port keyId workspaceRoot jumpHostOnly jumps properties gpuDevices singleUser containers sandbox microVMCommand").as_object().unwrap().clone());
+    } else {
+        let previous = chat::project(&data, "memberIds machines");
+        pool_config::update(&tx, input, &mut data, exists)?;
+        if in_use && previous != chat::project(&data, "memberIds machines") {
+            let target = format!("pool:{key}");
+            let members = pool_members(&tx, &data)?
+                .iter()
+                .map(|peer| workspace::Machine::load(&tx, peer).map(|m| m.member_id()))
+                .collect::<Result<HashSet<_>>>()?;
+            let bound = chat::rows(
+                &tx,
+                "SELECT json_object('id',id,'member',data->>'preferredMember') FROM conversations
+                     WHERE kind='agent' AND data->>'preferredTarget'=?",
+                [&target],
+            )?;
+            for chat in bound {
+                let preferred = text(&chat, "member");
+                let actual = workspaces::selected(&tx, text(&chat, "id"), &target, preferred)?;
+                let selected = actual.as_deref().unwrap_or(preferred);
+                if !members.contains(selected) {
+                    return Err(BUSY.into());
+                }
+            }
+        }
     }
+    tx.execute("INSERT INTO targets(kind,id,data,created_at) VALUES (?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data",params![kind,key,data,timestamp(&tx)?])?;
     tx.commit()?;
     Ok(json!(true))
 }
@@ -244,15 +313,24 @@ pub fn members(db: &Connection, kind: &str, key: &str) -> Result<Vec<Value>> {
     if kind == "machine" {
         return Ok(vec![data]);
     }
+    let members = pool_members(db, &data)?;
+    if members.is_empty() {
+        return Err(UNKNOWN.into());
+    }
+    Ok(members)
+}
+
+fn pool_members(db: &Connection, data: &Value) -> Result<Vec<Value>> {
     if let Some(ids) = data["memberIds"].as_array() {
-        let machines = chat::rows(
-            db,
-            "SELECT t.data FROM json_each(?1) m JOIN execution_targets t ON t.id=m.value
-            WHERE t.kind='machine' AND coalesce(t.owner_id,'')=?2 ORDER BY m.key",
-            params![data["memberIds"], text(&data, "ownerId")],
-        )?;
-        if machines.len() != ids.len() || machines.is_empty() {
+        let mut machines = named_machines(db, &data["memberIds"], text(data, "ownerId"))?;
+        if machines.len() != ids.len() {
             return Err(UNKNOWN.into());
+        }
+        if !data["keyId"].is_null() {
+            for peer in &mut machines {
+                peer["keyId"] = data["keyId"].clone();
+                peer["poolId"] = data["id"].clone();
+            }
         }
         return Ok(machines);
     }
@@ -268,9 +346,18 @@ pub fn members(db: &Connection, kind: &str, key: &str) -> Result<Vec<Value>> {
         }
         peer["ownerId"] = data["ownerId"].clone();
         peer["keyId"] = data["keyId"].clone();
-        peer["legacyPoolId"] = key.into();
+        peer["legacyPoolId"] = data["id"].clone();
     }
     Ok(peers)
+}
+
+fn named_machines(db: &Connection, ids: &Value, owner: &str) -> Result<Vec<Value>> {
+    chat::rows(
+        db,
+        "SELECT t.data FROM json_each(?1) m JOIN execution_targets t ON t.id=m.value
+         WHERE t.kind='machine' AND coalesce(t.owner_id,'')=?2 ORDER BY m.key",
+        params![ids, owner],
+    )
 }
 
 pub fn probes(db: &Connection, user: &Value, kind: &str, key: &str) -> Result<Vec<Value>> {
@@ -278,12 +365,85 @@ pub fn probes(db: &Connection, user: &Value, kind: &str, key: &str) -> Result<Ve
     if kind == "machine" {
         return Ok(vec![data]);
     }
-    members(db, kind, key)
+    pool_members(db, &data)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn removing_a_pool_member_detaches_its_workspace_but_preserves_the_pool() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = crate::database::prepare(&directory.path().join("zentrale.sqlite")).unwrap();
+        let owner = json!({"id":"owner","role":"user"});
+        let mut machines = Vec::new();
+        for id in ["first", "second"] {
+            let machine = json!({
+                "id":id,"name":id,"ownerId":"owner","host":format!("{id}.test"),
+                "user":"runner","keyId":1,"sandbox":"microvm",
+            });
+            db.execute(
+                "INSERT INTO targets(kind,id,data) VALUES ('machine',?,?)",
+                params![id, machine],
+            )
+            .unwrap();
+            machines.push(workspace::Machine::load(&db, &machine).unwrap().member_id());
+        }
+        db.execute(
+            "INSERT INTO targets(kind,id,data) VALUES ('pool','both',?)",
+            [json!({"id":"both","ownerId":"owner","memberIds":["first","second"]})],
+        )
+        .unwrap();
+        for (id, status) in [("detached", "running"), ("kept", "idle")] {
+            db.execute(
+                "INSERT INTO conversations(kind,id,data) VALUES ('agent',?,?)",
+                params![
+                    id,
+                    json!({
+                        "id":id,"role":"main","chatOwnerId":"owner","name":id,"status":status,
+                        "providerId":"native","nativeEndpoint":"fixture",
+                        "preferredTarget":"pool:both","preferredMember":machines[1],
+                    })
+                ],
+            )
+            .unwrap();
+        }
+        workspaces::track(
+            &db,
+            "detached",
+            "owner",
+            &machines[0],
+            "pool:both",
+            &json!({"host":"first.test"}),
+        )
+        .unwrap();
+        let deletion = json!({"kind":"machine","id":"first"});
+        assert!(remove(&db, &json!({"id":"other","role":"admin"}), &deletion).is_err());
+        assert_eq!(remove(&db, &owner, &deletion).unwrap(), ["detached"]);
+        assert_eq!(members(&db, "pool", "both").unwrap()[0]["id"], "second");
+        let state = |id| {
+            db.query_row(
+                "SELECT data FROM conversations WHERE kind='agent' AND id=?",
+                [id],
+                |r| r.get::<_, Value>(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(state("detached")["preferredTarget"], "");
+        assert_eq!(state("detached")["status"], "stopped");
+        assert_eq!(state("kept")["preferredTarget"], "pool:both");
+        assert_eq!(state("kept")["preferredMember"], machines[1]);
+        assert!(
+            workspaces::selected(&db, "detached", "pool:both", &machines[1])
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(
+            workspaces::list(&db, "owner").unwrap()[0]["host"],
+            "first.test"
+        );
+    }
 
     #[test]
     fn a_referenced_jump_host_can_change_credentials() {
@@ -323,15 +483,7 @@ mod tests {
         hop["keyId"] = 2.into();
         hop["jumps"] = json!(["worker"]);
         assert!(configure(&db, &owner, "saveMachine", &json!({"input":hop})).is_err());
-        assert!(
-            configure(
-                &db,
-                &owner,
-                "deleteResource",
-                &json!({"kind":"machine","id":"jump"})
-            )
-            .is_err()
-        );
+        assert!(remove(&db, &owner, &json!({"kind":"machine","id":"jump"})).is_err());
         assert_eq!(owned(&db, "machine", "jump", &owner).unwrap()["keyId"], 2);
     }
 }

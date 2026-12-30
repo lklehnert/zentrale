@@ -55,6 +55,20 @@
   pointer-events: none;
 }
 #panel select[data-picker][hidden] { display: none; }
+#panel .pool-config-editor:not([hidden]) {
+  box-sizing: border-box;
+  height: clamp(180px, 52dvh, 640px);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+#panel .pool-machine-ids > ul {
+  max-height: 9rem;
+  margin-block: 4px 8px;
+  padding-inline-start: 1.5rem;
+  overflow: auto;
+  user-select: text;
+}
 #panel[data-inline] .command-options {
   position: relative;
   max-height: min(190px, 30dvh);
@@ -153,10 +167,7 @@
   font-size: 0.9rem;
 }
 
-:is(#panel, #terminal) input,
-:is(#panel, #terminal) select,
-:is(#panel, #terminal) textarea,
-:is(#panel, #terminal) button {
+:is(#panel, #terminal) :is(input, select, textarea, button):not(.pool-config-editor *) {
   font: 400 .875rem/1.4 system-ui, sans-serif;
   color: inherit;
   border: 1px solid var(--border, #e6e6ee);
@@ -170,14 +181,14 @@
   font-size: 0.875rem;
   font-weight: 550;
 }
-#panel :is(input:not([type="checkbox"], [type="radio"]), select, textarea) {
+#panel :is(input:not([type="checkbox"], [type="radio"]), select, textarea):not(.pool-config-editor *) {
   display: block;
   width: 100%;
   min-width: 0;
   min-height: var(--control-height);
   margin-top: 4px;
 }
-#panel textarea { resize: vertical; }
+#panel textarea:not(.pool-config-editor *) { resize: vertical; }
 #panel textarea[readonly] {
   font: 0.8125rem/1.6 monospace;
   user-select: all;

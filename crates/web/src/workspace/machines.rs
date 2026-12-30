@@ -1,10 +1,12 @@
 pub(super) mod editor;
+mod pool_editor;
 use super::*;
 use actions::inspect;
 use forms::{load, rows, text};
+use wasm_bindgen::{JsCast, prelude::*};
+use web_sys::js_sys;
 
 const PROBE: &str = "testMachine";
-const PROBE_POOL: &str = "testPool";
 
 pub(super) fn remove(kind: &str, v: &Value) {
     Form::new(
@@ -14,57 +16,99 @@ pub(super) fn remove(kind: &str, v: &Value) {
         json!({"kind":kind,"id":v["id"]}),
     )
     .note(text(v, "name"))
+    .note(if kind == "pool" {
+        tr("Der Pool wird aus den betroffenen Unterhaltungen entfernt.")
+    } else {
+        tr("Die Maschine wird aus Pools und betroffenen Unterhaltungen entfernt.")
+    })
+    .note(tr("Laufende betroffene Unterhaltungen werden angehalten. Arbeitsverzeichnisse bleiben erhalten."))
     .save()
 }
 
 pub(super) fn pool(data: &Value, owner: &str, v: &Value) {
-    let options: Vec<_> = rows(data, "machines")
-        .iter()
-        .filter(|m| m["jumpHostOnly"] != true)
-        .map(|m| (text(m, "name").to_owned(), m["id"].clone()))
-        .collect();
-    if options.is_empty() {
-        return inspect("Pool", tr("Füge zuerst eine Maschine hinzu."));
-    }
-    let id = match v["id"].as_str() {
-        Some(id) => id.to_owned(),
-        None => match receipt_id() {
-            Ok(id) => id,
-            Err(why) => return inspect("Pool", &why),
-        },
-    };
-    Form::new(
-        "Pool",
-        tr("Speichern"),
-        "savePool",
-        json!({"input":{"id":id,"ownerId":owner}}),
-    )
-    .field("input.name", "Name", "text", text(v, "name"))
-    .note(tr("Wähle die Maschinen für diesen Pool aus."))
-    .checks("input.memberIds", options, rows(v, "memberIds"))
-    .save()
+    pool_editor::open(data, owner, v)
 }
 
-pub(super) fn probe_pool(id: &str, owner: String) {
-    load(PROBE_POOL, json!({"id":id}), move |data| {
-        let options = rows(&data["testPool"], "machines").iter().map(|m| {
-            let status = if m["connected"] == true
-                && (m["jumpHostOnly"] == true || m["worker"] == true)
-                && text(m, "error").is_empty()
-                && text(&m["sandbox"], "error").is_empty()
-            {
-                "OK"
+pub(super) fn probe_pool(id: &str) {
+    let list = Form::new(tr("Pool-Verbindungen"), tr("Schließen"), "", json!({})).preview("div");
+    let status = forms::append(&list, "p", tr("Maschinen werden geladen …"));
+    let _ = status.set_attribute("role", "status");
+    let entries = forms::append(&list, "div", "");
+    let _ = entries.set_attribute("aria-live", "polite");
+    let mut checks = Vec::<web_sys::Element>::new();
+    let mut completed = 0;
+    let mut received = false;
+    let mut failed = false;
+    let update = Closure::<dyn FnMut(String)>::new(move |frame: String| {
+        let Ok(value) = serde_json::from_str::<Value>(&frame) else {
+            if !failed && (!received || completed < checks.len()) {
+                status.set_text_content(Some(tr("Verbindungstest unterbrochen.")));
+            }
+            return;
+        };
+        if let Some(error) = value["error"].as_str() {
+            status.set_text_content(Some(error));
+            failed = true;
+        } else if let Some(members) = value["members"].as_array() {
+            received = true;
+            status.set_text_content(Some(if members.is_empty() {
+                tr("Dieser Pool enthält keine Maschinen.")
             } else {
-                tr("Fehler")
+                tr("Verbindungen werden geprüft …")
+            }));
+            for member in members {
+                let (name, action) = settings::list_row(&entries);
+                let label = member["name"]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| text(member, "host"));
+                forms::append(&name, "strong", label);
+                checks.push(forms::append(&action, "span", tr("Ausstehend")));
+            }
+        } else if let Some(index) = value["index"].as_u64()
+            && let Some(check) = checks.get(index as usize)
+        {
+            let report = &value["result"];
+            if report.is_null() {
+                check.set_text_content(Some(tr("Wird geprüft …")));
+                return;
+            }
+            let label = if report["worker"] == true && report["connected"] == true {
+                tr("Bereit")
+            } else if report["connected"] == true {
+                tr("MicroVM nicht verfügbar")
+            } else {
+                tr("Keine SSH-Verbindung")
             };
-            (format!("{}, {status}", text(m, "name")), m.clone())
-        });
-        Form::new(tr("Pool-Verbindungen"), "Details", "", json!({})).choose(
-            tr("Maschine"),
-            options,
-            move |m| result(text(&m, "machineId").to_owned(), owner.clone(), &m),
-        )
-    })
+            check.set_text_content(Some(label));
+            completed += 1;
+            if completed == checks.len() {
+                status.set_text_content(Some(tr("Verbindungstest abgeschlossen.")));
+            }
+        }
+    });
+    pool_socket(&list, id, update.into_js_value().unchecked_ref());
+}
+
+#[wasm_bindgen(inline_js = r#"
+export function pool_socket(list, id, update) {
+    const socket = new WebSocket("/pool-test/" + encodeURIComponent(id));
+    const observer = new MutationObserver(() => {
+        if (!list.isConnected) {
+            observer.disconnect();
+            socket.close();
+        }
+    });
+    observer.observe(list.parentElement, {childList: true});
+    socket.onmessage = event => { if (list.isConnected) update(event.data); };
+    socket.onclose = () => {
+        observer.disconnect();
+        if (list.isConnected) update("");
+    };
+}
+"#)]
+extern "C" {
+    fn pool_socket(list: &web_sys::Element, id: &str, update: &js_sys::Function);
 }
 
 pub(super) fn probe(id: &str, owner: String) {

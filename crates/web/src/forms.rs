@@ -163,6 +163,12 @@ pub(crate) fn leave_settings() {
     }
 }
 
+pub(crate) fn detail(run: impl FnOnce()) {
+    let _ = panel().remove_attribute("data-settings");
+    set_inline(false);
+    run();
+}
+
 pub(crate) fn command(run: impl FnOnce()) {
     if !inline() && (is_open() || loading()) {
         abandon();
