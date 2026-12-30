@@ -62,7 +62,7 @@ pub fn declare_web(list: &mut Value) {
 
 pub fn declare_shell(list: &mut Value, sources: &[String]) {
     let mut description =
-        "Run POSIX commands in the chat VM, started on demand. Use command for one command or commands for up to five independent commands to execute in parallel in the same workspace. Results are returned in input order. Use a single command with explicit sequencing for work that depends on previous commands. Install Python packages with uv pip install and Fedora packages with dnf install. Prefer web_search and web_fetch for public web research when available. For long tasks, record progress, key results, and remaining steps in a workspace file so you can resume when older tool results leave the model context.".to_owned();
+        "Run POSIX commands in the chat VM, started on demand. Use command for one command or commands for up to five independent commands to execute in parallel in the same workspace. Results are returned in input order. Use a single command with explicit sequencing for work that depends on previous commands. Install Python packages with uv pip install and Fedora packages with dnf install. Use web_search and web_fetch for public web research when available. For long tasks, record progress, key results, and remaining steps in a workspace file so you can resume when older tool results leave the model context.".to_owned();
     if !sources.is_empty() {
         description
             .push_str(" The user selected these Git sources. Clone them yourself when needed: ");

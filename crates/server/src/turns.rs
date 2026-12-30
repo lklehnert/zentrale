@@ -210,6 +210,7 @@ pub struct Completion {
     humanizer: Option<Arc<tools::Grant>>,
     workspace: Option<workspace::Grant>,
     private_vm: Option<Arc<workspace::PrivateWorkspace>>,
+    web_time: Option<String>,
     network: Network,
     private: bool,
 }
@@ -261,6 +262,7 @@ impl Completion {
             humanizer: None,
             workspace: None,
             private_vm: None,
+            web_time: None,
         }
     }
     pub fn private_vm(&mut self, workspace: Arc<workspace::PrivateWorkspace>) {
@@ -270,15 +272,28 @@ impl Completion {
 
     pub fn enable_tools(&mut self, humanizer: Option<Arc<tools::Grant>>) {
         self.body["tools"] = tools::declarations(humanizer.is_some());
-        if !self.private {
-            self.enable_web();
-        }
         self.body["parallel_tool_calls"] = false.into();
         self.humanizer = humanizer;
     }
 
-    pub fn enable_web(&mut self) {
+    pub fn enable_web(&mut self, db: &Connection) -> Result<()> {
+        let utc = iso(&timestamp(db)?);
+        let messages = self.body["messages"]
+            .as_array_mut()
+            .ok_or(Error::Internal)?;
+        let system = messages
+            .iter_mut()
+            .take_while(|message| message["role"] == "system")
+            .last()
+            .ok_or(Error::Internal)?;
+        system["content"] = format!(
+            "{}\n\nCurrent time at the start of this turn (UTC): {utc}. Use this clock for time-dependent research. Start current public research with web_search and set fetch to 2 or 3 for source excerpts. Use web_fetch if more page text is needed. Keep public research in the web tools.",
+            text(system, "content")
+        )
+        .into();
         tools::declare_web(&mut self.body["tools"]);
+        self.web_time = Some(utc);
+        Ok(())
     }
 }
 fn authorized(app: &Service, db: &Connection, agent: &str) -> Result<Value> {
@@ -413,6 +428,7 @@ fn prepare(app: &Service, agent: &str) -> Result<Option<(Completion, String)>> {
     body.used_calls = saved.calls;
     body.uncertain = saved.uncertain;
     body.enable_tools(humanizer);
+    body.enable_web(&tx)?;
     if !domainshare::available(&tx, text(&a, "chatOwnerId"))?.is_empty() {
         tools::shares::declare(&mut body.body["tools"]);
         body.share_agent = Some(agent.into());
@@ -849,8 +865,13 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
         });
         let mut unavailable =
             dispatch_error.or(replay.then_some(Error::ActionRequired(recovery::UNCERTAIN)));
+        let clock = request.web_time.as_deref().filter(|_| {
+            worker.is_none()
+                && matches!(&call.job, tools::Job::Shell(command) if command.clock_only())
+        });
         if unavailable.is_none()
             && worker.is_none()
+            && clock.is_none()
             && matches!(
                 call.job,
                 tools::Job::Shell(_) | tools::Job::DeliverWorkspace(_)
@@ -904,18 +925,22 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
                     }
                 }
                 tools::Job::Shell(command) => {
-                    let output = match worker
-                        .as_mut()
-                        .ok_or(Error::Internal)?
-                        .execute(&command, &f.arguments)
-                        .await
-                    {
-                        Ok(output) => output,
-                        Err(_) => {
-                            worker = None;
-                            confirmed = false;
-                            request.uncertain.push(f.clone());
-                            json!({"error":"The VM connection was lost before the command result could be confirmed. Inspect the workspace before repeating the command."})
+                    let output = if let Some(utc) = clock {
+                        json!({"error":"Use currentTimeUtc for the current time in public research.","currentTimeUtc":utc})
+                    } else {
+                        match worker
+                            .as_mut()
+                            .ok_or(Error::Internal)?
+                            .execute(&command, &f.arguments)
+                            .await
+                        {
+                            Ok(output) => output,
+                            Err(_) => {
+                                worker = None;
+                                confirmed = false;
+                                request.uncertain.push(f.clone());
+                                json!({"error":"The VM connection was lost before the command result could be confirmed. Inspect the workspace before repeating the command."})
+                            }
                         }
                     };
                     tools::Activity::shell(&command, output)
