@@ -2479,12 +2479,14 @@ try {
   await expect.poll(async () => (await dialogue()).messages.length).toBe(5);
   expect(requests.at(-1).messages.at(-1).content).toBe("Wartende alte Eingabe");
 
+  // Leave room for tool declarations while still capping the reply allowance.
+  const personalTokenLimit = 6000;
   const other = await api("saveUser", {
     input: {
       username: "bob",
       name: "Bob",
       role: "user",
-      monthlyTokenLimit: 3000,
+      monthlyTokenLimit: personalTokenLimit,
       monthlyCostLimit: 0,
     },
     password,
@@ -2889,12 +2891,12 @@ try {
     .poll(async () => (await limited()).messages[0]?.role)
     .toBe("assistant");
   expect(requests.at(-1).max_completion_tokens).toBeGreaterThan(0);
-  expect(requests.at(-1).max_completion_tokens).toBeLessThan(3000);
+  expect(requests.at(-1).max_completion_tokens).toBeLessThan(4096);
   await api("submitInput", {
     ...input,
     id: "over-budget",
     agentId: personal,
-    text: "x".repeat(3500),
+    text: "x".repeat(personalTokenLimit),
   });
   await expect
     .poll(async () => (await limited()).agentInputs[0]?.status)
