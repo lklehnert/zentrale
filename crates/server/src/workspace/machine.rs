@@ -348,40 +348,49 @@ fn peer(v: &Value) -> Result<(Host, u64)> {
 }
 
 pub async fn probe(app: &App, peer: &Value, pool: bool) -> Value {
-    let target = app
-        .store()
-        .and_then(|store| Machine::load(&store.db, peer))
-        .ok();
-    let mut connected = false;
-    let mut worker = false;
-    if let Some(ref target) = target {
-        connected = target
+    let check: Result<(bool, bool)> = async {
+        let target = app
+            .store()
+            .and_then(|store| Machine::load(&store.db, peer))?;
+        let output = target
             .run(app, "printf 'Zentrale SSH ready\\n'", 1024, COMMAND_TIMEOUT)
-            .await
-            .is_ok_and(|r| r == b"Zentrale SSH ready\n");
-        if connected && pool {
-            worker = target.ready(app).await;
-        } else if connected && let (Some(device), Ok(scope)) = (target.device.as_deref(), id()) {
+            .await?;
+        if output != b"Zentrale SSH ready\n" {
+            return Err("Der SSH-Testbefehl hat eine unerwartete Ausgabe geliefert.".into());
+        }
+        let worker = if pool {
+            target.ready(app).await
+        } else if let (Some(device), Ok(scope)) = (target.device.as_deref(), id()) {
             let command = app.store().and_then(|store| {
                 vm_command(&store.db, "check", &accounts::digest(&scope), device)
             });
             if let Ok(command) = command {
-                worker = target
+                target
                     .run(app, &command, 1024, VM_START)
                     .await
                     .is_ok_and(|r| {
                         r.strip_suffix(b"\n") == Some(crate::vm_worker::VERSION.as_bytes())
-                    });
+                    })
+            } else {
+                false
             }
-        }
+        } else {
+            false
+        };
+        Ok((target.is_guest(), worker))
     }
-    let guest = target.as_ref().is_some_and(Machine::is_guest);
+    .await;
+    let (guest, worker) = check.as_ref().copied().unwrap_or_default();
     let verified = guest && worker && !pool;
+    let missing_host_key = match &check {
+        Err(Error::MissingSshHostKey(host)) => Some(host),
+        _ => None,
+    };
     json!({
-        "connected":connected, "worker":worker, "preflight":guest && worker && pool,
+        "connected":check.is_ok(), "worker":worker, "preflight":guest && worker && pool,
         "vmVerified":verified, "gpuVerified":verified && config::wants_gpu(peer).unwrap_or(false),
         "jumpHostOnly":peer["jumpHostOnly"], "name":peer["name"], "machineId":peer["id"],
-        "error":if connected{""}else{"SSH-Zugang und Hostschlüssel prüfen."}
+        "error":check.as_ref().err().map_or("", Error::message), "missingHostKey":missing_host_key
     })
 }
 

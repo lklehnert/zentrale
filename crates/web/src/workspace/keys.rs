@@ -137,24 +137,54 @@ pub(super) fn public(key: &Value, personal: bool) -> Form {
     form
 }
 
+pub(super) fn trust(personal: bool, missing_host: Option<&str>) -> Form {
+    let (title, action) = if missing_host.is_some() {
+        (
+            tr("Host-Schlüssel fehlt"),
+            tr("Schlüssel vertrauen und erneut verbinden"),
+        )
+    } else {
+        (tr("Host-Schlüssel hinzufügen"), tr("Vertrauen"))
+    };
+    let form = Form::new(
+        title,
+        action,
+        TRUST,
+        json!({"personal":personal,"trust":"trust"}),
+    )
+    .note(tr(
+        "Vergleiche den Schlüssel vorher mit einer vertrauenswürdigen Quelle.",
+    ));
+    let form = if let Some(host) = missing_host {
+        form.note(host).note(&format!("{host} ssh-ed25519 AAAA…"))
+    } else {
+        form.note("git.example.org ssh-ed25519 AAAA…")
+            .note("[git.example.org]:2222 ssh-ed25519 AAAA…")
+    };
+    let expected = missing_host.map(str::to_owned);
+    form.multiline("publicKey", tr("Öffentlicher Host-Schlüssel"), "")
+        .prepare(move |v| {
+            trim(v, "publicKey")?;
+            if let Some(expected) = &expected {
+                let mut fields = text(v, "publicKey").split_ascii_whitespace();
+                let host = match fields.next() {
+                    Some("@cert-authority") => fields.next(),
+                    first => first,
+                };
+                if host != Some(expected.as_str()) {
+                    return Err(tr("Der Eintrag muss für den angezeigten Host gelten.").into());
+                }
+            }
+            Ok(())
+        })
+}
+
 pub(super) fn edit(action: &str, personal: bool, key: &Value) {
     let args = json!({"id":key["id"],"personal":personal});
     let fp = text(key, "fingerprint");
     let remove = tr("Entfernen");
     match action {
-        "trust" => Form::new(
-            tr("Host-Schlüssel hinzufügen"),
-            tr("Vertrauen"),
-            TRUST,
-            json!({"personal":personal,"trust":"trust"}),
-        )
-        .note(tr(
-            "Vergleiche den Schlüssel vorher mit einer vertrauenswürdigen Quelle.",
-        ))
-        .note("git.example.org ssh-ed25519 AAAA…")
-        .note("[git.example.org]:2222 ssh-ed25519 AAAA…")
-        .multiline("publicKey", tr("Öffentlicher Host-Schlüssel"), "")
-        .prepare(|v| trim(v, "publicKey")),
+        "trust" => trust(personal, None),
         "distrust" => Form::new(
             tr("Vertrauen entziehen?"),
             tr("Entziehen"),

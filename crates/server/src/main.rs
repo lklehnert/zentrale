@@ -67,6 +67,7 @@ type Result<T> = std::result::Result<T, Error>;
 enum Error {
     Invalid(&'static str),
     InvalidDetail(String),
+    MissingSshHostKey(String),
     ActionRequired(&'static str),
     Session,
     Internal,
@@ -95,6 +96,9 @@ impl Error {
         match self {
             Self::Invalid(s) | Self::ActionRequired(s) => s,
             Self::InvalidDetail(_) => "Ungültige Eingabe.",
+            Self::MissingSshHostKey(_) => {
+                "SSH-Hostschlüssel fehlt. Füge ihn unter Vertrauenswürdige Hosts hinzu."
+            }
             Self::Session => "Anmeldung erforderlich",
             Self::Internal => "Interner Fehler",
             Self::StorageBusy => "Der Speicher ist vorübergehend belegt.",
@@ -108,9 +112,10 @@ impl IntoResponse for Error {
     fn into_response(self) -> Response {
         let code = match self {
             Self::Session => Status::UNAUTHORIZED,
-            Self::Invalid(_) | Self::InvalidDetail(_) | Self::ActionRequired(_) => {
-                Status::BAD_REQUEST
-            }
+            Self::Invalid(_)
+            | Self::InvalidDetail(_)
+            | Self::MissingSshHostKey(_)
+            | Self::ActionRequired(_) => Status::BAD_REQUEST,
             Self::Internal => Status::INTERNAL_SERVER_ERROR,
             Self::StorageBusy | Self::EvidenceUnavailable => Status::SERVICE_UNAVAILABLE,
         };
