@@ -2572,6 +2572,9 @@ try {
     imported: true,
     agent: { id: "two", projectId: "shared" },
   });
+  // Hash navigation can finish while the previous chat still owns the draft.
+  // The API response alone does not mean GPUI has switched the composer.
+  await expect(draft).toHaveAttribute("data-conversation", "two");
   await command("/pin");
   await expect
     .poll(async () => (await importedProject()).agent.chatPinned)
