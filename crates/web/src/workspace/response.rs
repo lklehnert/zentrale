@@ -22,6 +22,9 @@ use std::cell::Cell;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use web_sys::{ClipboardEvent, HtmlAnchorElement, Url};
 
+mod math;
+type SelectionHitbox = Rc<Cell<Option<Hitbox>>>;
+
 pub(super) fn install_copy(window: &Window, cx: &App) {
     let handle = window.window_handle();
     let app = cx.to_async();
@@ -93,7 +96,27 @@ enum Target {
 
 type Notes<'a> = (&'a HashMap<Rc<str>, usize>, &'a ScrollHandle);
 
-fn inline(block: &Block, confirmed: bool, notes: Option<Notes<'_>>) -> SelectableRun {
+fn inline(
+    block: &Block,
+    confirmed: bool,
+    notes: Option<Notes<'_>>,
+    hitbox: Option<SelectionHitbox>,
+) -> gpui_kit::AnyElement {
+    if block.spans.iter().any(|(_, s)| s.math.is_some()) {
+        return math::Paragraph {
+            text: block.text.clone(),
+            spans: block.spans.clone(),
+            confirmed,
+            hitbox,
+        }
+        .into_any_element();
+    }
+    let mut run = inline_run(block, confirmed, notes);
+    run.selection_hitbox = hitbox;
+    run.into_any_element()
+}
+
+fn inline_run(block: &Block, confirmed: bool, notes: Option<Notes<'_>>) -> SelectableRun {
     let mut links = Vec::new();
     let mut ranges = Vec::new();
     let mut fonts = Vec::new();
@@ -122,6 +145,7 @@ fn inline(block: &Block, confirmed: bool, notes: Option<Notes<'_>>) -> Selectabl
         (
             range.clone(),
             HighlightStyle {
+                fade_out: style.math.as_ref().map(|_| 1.),
                 color: visible_link.then(|| color(ACCENT).into()),
                 underline: (visible_link || style.underline).then(|| UnderlineStyle {
                     thickness: px(1.),
@@ -134,7 +158,6 @@ fn inline(block: &Block, confirmed: bool, notes: Option<Notes<'_>>) -> Selectabl
                     thickness: px(1.),
                     color: None,
                 }),
-                ..Default::default()
             },
         )
     });
@@ -142,7 +165,12 @@ fn inline(block: &Block, confirmed: bool, notes: Option<Notes<'_>>) -> Selectabl
     let styled = StyledText::new(text.clone())
         .with_highlights(spans)
         .with_font_family_overrides(fonts);
-    let mut run = SelectableRun::new("text", text, styled);
+    let id = if block.spans.iter().any(|(_, style)| style.math.is_some()) {
+        "math-text"
+    } else {
+        "text"
+    };
+    let mut run = SelectableRun::new(id, text, styled);
     run.element = run.element.on_click(ranges, move |i, window, cx| {
         if !TextSelection::has_selection(window, cx) {
             match &links[i] {
@@ -163,7 +191,8 @@ pub(crate) struct SelectableRun {
     text: SharedString,
     layout: TextLayout,
     element: InteractiveText,
-    selection_hitbox: Option<Rc<Cell<Option<Hitbox>>>>,
+    selection_hitbox: Option<SelectionHitbox>,
+    formulas: Vec<math::Equation>,
 }
 
 impl SelectableRun {
@@ -173,6 +202,7 @@ impl SelectableRun {
             layout: styled.layout().clone(),
             element: InteractiveText::new(id, styled),
             selection_hitbox: None,
+            formulas: Vec::new(),
         }
     }
 
@@ -273,6 +303,9 @@ impl Element for SelectableRun {
         window.set_cursor_style(CursorStyle::IBeam, hitbox);
         self.element
             .paint(id, inspector, bounds, &mut (), hitbox, window, cx);
+        for formula in &self.formulas {
+            formula.paint(&self.layout, window);
+        }
         let selection_hitbox = self
             .selection_hitbox
             .as_ref()
@@ -284,6 +317,13 @@ impl Element for SelectableRun {
             .in_paint_order();
         let run = TextSelectionRun::new(self.text.clone(), self.layout.clone(), bounds);
         let projection = handle.update_runs(&[run], cx);
+        if !self.formulas.is_empty() {
+            let selected = projection.ranges()[0]
+                .as_ref()
+                .map(|range| math::selected(&self.text, range.clone(), &self.formulas))
+                .unwrap_or_default();
+            handle.copy_with(move |_| selected.clone(), cx);
+        }
         if let Some(range) = projection.ranges().first().and_then(Option::as_ref)
             && let (Some(start), Some(end)) = (
                 self.layout.position_for_index(range.start),
@@ -376,9 +416,8 @@ fn render_table(table: &Table, confirmed: bool, notes: Option<Notes<'_>>) -> gpu
             };
             // TextLayout measures from the element origin. Position the run
             // itself so hit testing, selection and paint use the same origin.
-            let mut run = inline(cell, confirmed, notes);
             let selection_hitbox = Rc::new(Cell::new(None));
-            run.selection_hitbox = Some(selection_hitbox.clone());
+            let run = inline(cell, confirmed, notes, Some(selection_hitbox.clone()));
             // A drag can start or end in the whitespace of this cell.
             let cell_hitbox = canvas(
                 move |bounds, window, _| {
@@ -592,7 +631,7 @@ fn render_prose<'a>(
                     .pt_1()
                     .text_size(px(if b.heading == 1 { 21. } else { 18. }));
             }
-            row = row.child(inline(b, confirmed, notes));
+            row = row.child(inline(b, confirmed, notes, None));
         }
         body = body.child(layout.child(row));
     }

@@ -9636,6 +9636,7 @@ dependencies = [
 name = "zentrale-tikz"
 version = "0.1.0"
 dependencies = [
+ "mathra",
  "resvg 0.45.1",
  "tikra",
 ]

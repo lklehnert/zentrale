@@ -1302,7 +1302,7 @@ try {
     unknownPrices: 1,
     unknownTokenCounts: 0,
   });
-  // Check the actual example sent to the model against the shipped renderer.
+  // Check the actual examples sent to the model against the shipped renderer.
   expect(
     await page.evaluate(() =>
       performance
@@ -1322,21 +1322,34 @@ try {
     gunzipSync(readFileSync(join(assets, "app", "zentrale_tikz.wasm.gz"))),
   );
   expect(WebAssembly.Module.imports(tikz)).toEqual([]);
-  const renderer = new WebAssembly.Instance(tikz).exports;
-  const sourceBytes = Buffer.from(example);
-  expect(renderer.input(32769)).toBe(0);
-  const sourceOffset = renderer.input(sourceBytes.length);
-  new Uint8Array(renderer.memory.buffer, sourceOffset, sourceBytes.length).set(
-    sourceBytes,
-  );
-  const pixels = renderer.render();
-  expect(pixels).toBeGreaterThan(0);
-  const rgba = new Uint8Array(
-    renderer.memory.buffer,
-    pixels,
-    renderer.width() * renderer.height() * 4,
-  );
-  expect(rgba.some((v) => v < 128)).toBe(true);
+  const inline = prompt.match(/\$([^$\n]+)\$ inline/)?.[1];
+  const display = prompt.match(/\\\[(.+?)\\\] for a centered/)?.[1];
+  for (const [mode, source] of [example, inline, display].entries()) {
+    expect(source).toBeTruthy();
+    const renderer = new WebAssembly.Instance(tikz).exports;
+    const sourceBytes = Buffer.from(source);
+    expect(renderer.input(32769)).toBe(0);
+    const offset = renderer.input(sourceBytes.length);
+    new Uint8Array(renderer.memory.buffer, offset, sourceBytes.length).set(
+      sourceBytes,
+    );
+    const pixels = renderer.render(mode);
+    expect(pixels).toBeGreaterThan(0);
+    const rgba = new Uint8Array(
+      renderer.memory.buffer,
+      pixels,
+      renderer.width() * renderer.height() * 4,
+    );
+    if (mode === 0) {
+      expect(rgba.some((v) => v < 128)).toBe(true);
+    } else {
+      expect(renderer.baseline()).toBeGreaterThan(0);
+      expect(renderer.baseline()).toBeLessThanOrEqual(1);
+      const alpha = rgba.filter((_, i) => i % 4 === 3);
+      expect(alpha.some((v) => v > 128)).toBe(true);
+      expect(alpha.some((v) => v === 0)).toBe(true);
+    }
+  }
   const { inferenceTraces } = await api("usageSummary", { id });
   expect(inferenceTraces).toEqual([
     expect.objectContaining({

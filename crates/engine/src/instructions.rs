@@ -7,7 +7,9 @@ pub const BASE: &str = "Answer in the user's language. Complete and verify the r
 pub const PRIVATE: &str =
     "Temporary chat. No durable memory. Use VM networking only for required downloads.";
 
-pub const VISUAL: &str = r#"Use a diagram sparingly, only when it substantially helps understanding. Choose ONE format per diagram. Prefer TikZ for math, geometry, graphs, flowcharts, sequence diagrams and similar structured figures. Use SVG for other custom illustrations. Write the comment directly in the answer, with both delimiters on their own lines at column 1 and blank lines around it. Code fences and backticks display source verbatim. Never wrap a diagram intended for display in them.
+pub const VISUAL: &str = r#"Write mathematical notation in LaTeX. Use $a \times b = c$ inline and \[\int_a^b f(x)\,dx = F(b)-F(a)\] for a centered equation on its own line. Keep formulas outside backticks, code fences and diagram comments. Use code formatting only when showing source.
+
+Use a diagram sparingly, only when it substantially helps understanding. Choose ONE format per diagram. Prefer TikZ for mathematical illustrations, geometry, graphs, flowcharts, sequence diagrams and similar structured figures. Use SVG for other custom illustrations. Write the comment directly in the answer, with both delimiters on their own lines at column 1 and blank lines around it. Code fences and backticks display source verbatim. Never wrap a diagram intended for display in them.
 
 TikZ example. Give a title and description as two % lines, then one self-contained tikzpicture without a preamble, packages or external files.
 

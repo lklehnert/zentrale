@@ -62,3 +62,103 @@ fn incomplete_or_invalid_pictures_never_reach_the_worker() {
         assert_eq!(blocks.last().unwrap().text, "After");
     }
 }
+
+#[test]
+fn formulas_in_answers_preserve_adjacent_markdown() {
+    let blocks = parse_answer(VISUAL);
+    let formulas: Vec<_> = blocks
+        .iter()
+        .flat_map(|b| &b.spans)
+        .filter_map(|(_, style)| style.math.as_ref())
+        .collect();
+    assert_eq!(formulas.len(), 2);
+    assert!(!formulas[0].display);
+    assert_eq!(&*formulas[0].tex, r"a \times b = c");
+    assert!(formulas[1].display);
+    assert!(formulas[1].tex.starts_with(r"\int_a^b"));
+
+    let source = r"**Fläche** für $f(x) = x^2$ und $\Delta x$.
+\[
+\int_0^1 x^2\,dx = \frac{1}{3}
+\]
+[Weitere Beispiele](https://example.org)";
+    let blocks = parse_answer(source);
+    assert_eq!(blocks.len(), 3);
+    assert_eq!(blocks[0].text, r"Fläche für $f(x) = x^2$ und $\Delta x$.");
+    assert!(blocks[0].spans[0].1.strong);
+    assert_eq!(
+        blocks[0]
+            .spans
+            .iter()
+            .filter(|(_, s)| s.math.is_some())
+            .count(),
+        2
+    );
+    assert_eq!(
+        &*blocks[1].spans[0].1.math.as_ref().unwrap().tex,
+        r"\int_0^1 x^2\,dx = \frac{1}{3}"
+    );
+    assert_eq!(blocks[2].text, "Weitere Beispiele");
+    assert_eq!(
+        blocks[2].spans[0].1.link.as_deref(),
+        Some("https://example.org")
+    );
+    assert_eq!(accessible_answer(source), source);
+}
+
+#[test]
+fn code_prices_and_unfinished_formulas_remain_text() {
+    let code = r"$x$ und \[x^2\]";
+    let answer = format!("`{code}`\n\n```latex\n{code}\n```");
+    let blocks = parse_answer(&answer);
+    assert_eq!(blocks[0].text, code);
+    assert!(blocks[0].spans[0].1.code);
+    assert_eq!(blocks[1].text.trim(), code);
+    assert_eq!(blocks[1].code.as_deref(), Some("latex"));
+    for input in [
+        &answer[..],
+        r"Kostet $5 oder $10.",
+        r"\$x\$",
+        r"\\[x\\]",
+        r"$x_1",
+        r"\[\int_a^b",
+    ] {
+        assert!(
+            parse_answer(input)
+                .iter()
+                .flat_map(|b| &b.spans)
+                .all(|(_, s)| s.math.is_none()),
+            "{input}"
+        );
+    }
+}
+
+#[test]
+fn equations_work_in_lists_and_table_cells_and_respect_the_size_limit() {
+    let source = r"- Zuerst $x_1$.
+  \[ x_1 + x_2 = 3 \]
+- Dann $$x_2 = 3 - x_1$$
+
+| Term | Wert |
+| --- | --- |
+| $x_1$ | $1$ |";
+    let blocks = parse_answer(source);
+    assert_eq!(
+        blocks
+            .iter()
+            .flat_map(|b| &b.spans)
+            .filter(|(_, style)| style.math.as_ref().is_some_and(|formula| formula.display))
+            .count(),
+        2
+    );
+    let table = blocks.last().unwrap().table.as_ref().unwrap();
+    assert!(
+        table.rows[0]
+            .iter()
+            .all(|cell| cell.spans[0].1.math.is_some())
+    );
+    let over_limit = format!("${}$", "x".repeat(4097));
+    let large = parse_answer(&over_limit);
+    assert_eq!(large[0].text, over_limit);
+    assert!(large[0].spans.is_empty());
+}

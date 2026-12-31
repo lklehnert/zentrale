@@ -7,6 +7,12 @@ use std::{borrow::Cow, ops::Range};
 pub use crate::visual::{Drawing, Svg, Visual};
 pub use pulldown_cmark::Alignment;
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Formula {
+    pub tex: std::rc::Rc<str>,
+    pub display: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Style {
     pub strong: bool,
@@ -14,6 +20,7 @@ pub struct Style {
     pub strike: bool,
     pub underline: bool,
     pub code: bool,
+    pub math: Option<Formula>,
     pub link: Option<std::rc::Rc<str>>,
     pub note: Option<std::rc::Rc<str>>,
 }
@@ -157,6 +164,52 @@ pub fn parse_answer_links(input: &str, local: impl Fn(&str) -> Option<String>) -
     parse_blocks(input, local, true)
 }
 
+// CommonMark treats \[ and \] as escaped punctuation. Translate matched
+// pairs in prose to pulldown's same-length $$ delimiters. Keep the original
+// offsets for copying, links, and diagrams. Code and HTML stay untouched.
+fn display_delimiters(mut source: Cow<'_, str>) -> Cow<'_, str> {
+    if !source.contains(r"\[") || !source.contains(r"\]") {
+        return source;
+    }
+    let mut pairs = Vec::new();
+    let mut open = None;
+    let mut code = false;
+    for (event, range) in
+        parser(&source, Options::ENABLE_FOOTNOTES | Options::ENABLE_MATH).into_offset_iter()
+    {
+        match event {
+            Start(Tag::CodeBlock(_)) => code = true,
+            End(TagEnd::CodeBlock) => code = false,
+            Text(ref text) if !code && text.starts_with(['[', ']']) && range.start > 0 => {
+                let at = range.start - 1;
+                let before = &source[..range.start];
+                let slashes = before.len() - before.trim_end_matches('\\').len();
+                if slashes.is_multiple_of(2) {
+                    continue;
+                }
+                if text.starts_with('[') {
+                    open = Some(at);
+                } else if let Some(start) = open.take()
+                    && start + 2 < at
+                {
+                    pairs.push((start, at));
+                }
+            }
+            Text(_)
+            | SoftBreak
+            | HardBreak
+            | Start(Tag::Emphasis | Tag::Strong | Tag::Strikethrough)
+            | End(TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough) => {}
+            _ => open = None,
+        }
+    }
+    for (start, end) in pairs {
+        source.to_mut().replace_range(start..start + 2, "$$");
+        source.to_mut().replace_range(end..end + 2, "$$");
+    }
+    source
+}
+
 /// Keep Markdown as the text alternative, with a description in place of each image.
 pub fn accessible_answer(input: &str) -> Cow<'_, str> {
     if !input.contains("<!-- zentrale-") {
@@ -195,17 +248,23 @@ fn parse_blocks(input: &str, local: impl Fn(&str) -> Option<String>, visuals: bo
     let mut style = Style::default();
     let mut styles = Vec::new();
     let mut visual_html = false;
+    let mut options = Options::ENABLE_FOOTNOTES;
     let source = if visuals {
-        visual::protect_comments(input)
+        options |= Options::ENABLE_MATH;
+        display_delimiters(visual::protect_comments(input))
     } else {
         Cow::Borrowed(input)
     };
-    for (event, range) in parser(&source, Options::ENABLE_FOOTNOTES).into_offset_iter() {
+    let mut after_display = false;
+    for (event, range) in parser(&source, options).into_offset_iter() {
         current.list_depth = lists.len().min(7);
         current.quote = quotes > 0;
+        if std::mem::take(&mut after_display) && matches!(event, SoftBreak | HardBreak) {
+            continue;
+        }
         match event {
             Start(Tag::HtmlBlock)
-                if visuals && let Some(comment) = visual::comment(&input[range]) =>
+                if visuals && let Some(comment) = visual::comment(&input[range.clone()]) =>
             {
                 if let Some(visual) = Visual::parse(comment) {
                     current.visual = Some(Box::new(visual));
@@ -298,6 +357,42 @@ fn parse_blocks(input: &str, local: impl Fn(&str) -> Option<String>, visuals: bo
                 | TagEnd::Image
                 | TagEnd::Strikethrough,
             ) => style = styles.pop().unwrap_or_default(),
+            InlineMath(ref tex) | DisplayMath(ref tex) => {
+                let literal = &input[range];
+                let tex = tex.trim();
+                if tex.is_empty() || tex.len() > 4096 {
+                    current.push(literal, &style);
+                    continue;
+                }
+                let display = matches!(event, DisplayMath(_)) && table.alignments.is_empty();
+                if display && !current.text.is_empty() {
+                    if current.text.ends_with('\n')
+                        && current
+                            .spans
+                            .last()
+                            .is_none_or(|(r, _)| r.end < current.text.len())
+                    {
+                        current.text.pop();
+                    }
+                    current.flush(&mut blocks);
+                    current.list_depth = lists.len().min(7);
+                    current.quote = quotes > 0;
+                }
+                current.push(
+                    literal,
+                    &Style {
+                        math: Some(Formula {
+                            tex: tex.into(),
+                            display,
+                        }),
+                        ..style.clone()
+                    },
+                );
+                if display {
+                    current.flush(&mut blocks);
+                    after_display = true;
+                }
+            }
             Text(ref text)
                 if current.code.is_none()
                     && style.link.is_none()

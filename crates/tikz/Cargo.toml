@@ -9,4 +9,5 @@ crate-type = ["cdylib"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 tikra = "=1.9.2"
+mathra = "=1.12.0"
 resvg = { version = "=0.45.1", default-features = false }
