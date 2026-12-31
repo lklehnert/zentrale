@@ -3174,8 +3174,9 @@ try {
       .filter((message) => message.role === "system")
       .map((message) => message.content)
       .join("\n");
-    expect(clockSystem).toContain(currentTimeUtc);
-    expect(clockSystem).toContain("web_search and set fetch");
+    expect(clockSystem.split("\n").at(-1)).toBe(
+      `Current time at the start of this turn (UTC): ${currentTimeUtc}.`,
+    );
     expect(workerPids()).toEqual(workersBeforeClock);
     const toolReceipts = (id) => {
       const db = new DatabaseSync(configured, { readOnly: true });

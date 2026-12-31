@@ -287,7 +287,7 @@ impl Completion {
             .last()
             .ok_or(Error::Internal)?;
         system["content"] = format!(
-            "{}\n\nCurrent time at the start of this turn (UTC): {utc}. Use this clock for time-dependent research. Start current public research with web_search and set fetch to 2 or 3 for source excerpts. Use web_fetch if more page text is needed. Keep public research in the web tools.",
+            "{}\n\nCurrent time at the start of this turn (UTC): {utc}.",
             text(system, "content")
         )
         .into();
@@ -926,7 +926,7 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
                 }
                 tools::Job::Shell(command) => {
                     let output = if let Some(utc) = clock {
-                        json!({"error":"Use currentTimeUtc for the current time in public research.","currentTimeUtc":utc})
+                        json!({"error":"The current UTC time is available in currentTimeUtc.","currentTimeUtc":utc})
                     } else {
                         match worker
                             .as_mut()
