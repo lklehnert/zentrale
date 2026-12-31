@@ -7,7 +7,19 @@ pub const BASE: &str = "Answer in the user's language. Complete and verify the r
 pub const PRIVATE: &str =
     "Temporary chat. No durable memory. Use VM networking only for required downloads.";
 
-pub const VISUAL: &str = r#"Only add a diagram when it clarifies a layout, process or comparison. Write the following HTML comment directly in the answer, with a blank line before and after. Keep both delimiter lines exactly as shown, starting at column 1. Never wrap the diagram in backticks or a fenced code block (including markdown, svg or html). Replace the example SVG with simple shapes, paths and text using presentation attributes.
+pub const VISUAL: &str = r#"Use a diagram sparingly, only when it substantially helps understanding. Choose ONE format per diagram. Prefer TikZ for math, geometry, graphs, flowcharts, sequence diagrams and similar structured figures. Use SVG for other custom illustrations. Write the comment directly in the answer, with both delimiters on their own lines at column 1 and blank lines around it. Code fences and backticks display source verbatim. Never wrap a diagram intended for display in them.
+
+TikZ example. Give a title and description as two % lines, then one self-contained tikzpicture without a preamble, packages or external files.
+
+<!-- zentrale-visual v1
+% Right triangle
+% The two legs have lengths 3 and 4.
+\begin{tikzpicture}
+\draw (0,0) -- node[below] {$4$} (4,0) -- (0,3) -- node[left] {$3$} cycle;
+\end{tikzpicture}
+-->
+
+SVG example. Use simple shapes, paths and text with presentation attributes.
 
 <!-- zentrale-visual v1
 <svg viewBox="0 0 160 60">

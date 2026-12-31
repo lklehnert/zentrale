@@ -16,6 +16,7 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { once } from "node:events";
 import { setTimeout as sleep } from "node:timers/promises";
+import { gunzipSync } from "node:zlib";
 import { pathToFileURL } from "node:url";
 
 const [binary, assets] = process.argv.slice(2);
@@ -1301,6 +1302,41 @@ try {
     unknownPrices: 1,
     unknownTokenCounts: 0,
   });
+  // Check the actual example sent to the model against the shipped renderer.
+  expect(
+    await page.evaluate(() =>
+      performance
+        .getEntriesByType("resource")
+        .some((r) => r.name.endsWith("zentrale_tikz.wasm")),
+    ),
+  ).toBe(false);
+  const prompt = requests[0].messages
+    .filter((m) => m.role === "system")
+    .map((m) => m.content)
+    .join("\n");
+  const example = prompt.match(
+    /\\begin\{tikzpicture\}[\s\S]*?\\end\{tikzpicture\}/,
+  )?.[0];
+  expect(example).toBeTruthy();
+  const tikz = await WebAssembly.compile(
+    gunzipSync(readFileSync(join(assets, "app", "zentrale_tikz.wasm.gz"))),
+  );
+  expect(WebAssembly.Module.imports(tikz)).toEqual([]);
+  const renderer = new WebAssembly.Instance(tikz).exports;
+  const sourceBytes = Buffer.from(example);
+  expect(renderer.input(32769)).toBe(0);
+  const sourceOffset = renderer.input(sourceBytes.length);
+  new Uint8Array(renderer.memory.buffer, sourceOffset, sourceBytes.length).set(
+    sourceBytes,
+  );
+  const pixels = renderer.render();
+  expect(pixels).toBeGreaterThan(0);
+  const rgba = new Uint8Array(
+    renderer.memory.buffer,
+    pixels,
+    renderer.width() * renderer.height() * 4,
+  );
+  expect(rgba.some((v) => v < 128)).toBe(true);
   const { inferenceTraces } = await api("usageSummary", { id });
   expect(inferenceTraces).toEqual([
     expect.objectContaining({

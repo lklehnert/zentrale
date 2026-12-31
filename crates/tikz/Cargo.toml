@@ -1,0 +1,12 @@
+[package]
+name = "zentrale-tikz"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+tikra = "=1.9.2"
+resvg = { version = "=0.45.1", default-features = false }

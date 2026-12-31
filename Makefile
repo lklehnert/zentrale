@@ -40,7 +40,7 @@ format:
 check:
 	cargo fmt --all -- --check
 	cargo clippy --locked --workspace --all-targets --no-deps -- -D warnings
-	cargo clippy --locked --release --no-deps --target wasm32-unknown-unknown -p zentrale-web -p zentrale-transcript -- -D warnings
+	cargo clippy --locked --release --no-deps --target wasm32-unknown-unknown -p zentrale-web -p zentrale-transcript -p zentrale-tikz -- -D warnings
 	cd frontend && npm run format:check && npm run typecheck
 
 e2e: web goose

@@ -89,6 +89,11 @@ if (window.top === window && window.isSecureContext && "serviceWorker" in naviga
 
 smoothCanvasWheel();
 
+globalThis.zentraleTikz = async () => ({
+  url: new URL("./tikz-worker.js", import.meta.url),
+  module: await WebAssembly.compileStreaming(fetch(new URL("./zentrale_tikz.wasm", import.meta.url))),
+});
+
 try {
   const status = fetch("/api", {
     method: "POST",

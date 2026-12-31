@@ -1,5 +1,5 @@
-//! A bounded SVG profile for diagrams in assistant Markdown. Only newly
-//! serialized SVG crosses into the image renderers.
+//! Assistant diagrams are either sanitized SVG or a bounded TikZ picture.
+//! TikZ is interpreted only by the isolated browser worker.
 use pulldown_cmark::{Event, Options, Tag};
 use roxmltree::{Document, Node, ParsingOptions};
 use std::{borrow::Cow, fmt::Write as _, rc::Rc};
@@ -12,11 +12,22 @@ const MAX_DEPTH: usize = 16;
 
 #[derive(Clone, Debug)]
 pub struct Visual {
+    pub title: Rc<str>,
+    pub description: Rc<str>,
+    pub drawing: Drawing,
+}
+
+#[derive(Clone, Debug)]
+pub enum Drawing {
+    Svg(Svg),
+    Tikz(Rc<str>),
+}
+
+#[derive(Clone, Debug)]
+pub struct Svg {
     body: Rc<str>,
     presentation: Rc<str>,
     view_box: [f32; 4],
-    pub title: Rc<str>,
-    pub description: Rc<str>,
 }
 
 /// Recognize a block header, including the unfinished header in a live stream.
@@ -75,6 +86,10 @@ impl Visual {
         if end.trim() != "-->" || source.len() > MAX_BYTES {
             return None;
         }
+        let source = source.trim();
+        if source.starts_with('%') || source.starts_with(r"\begin{tikzpicture}") {
+            return Self::tikz(source);
+        }
         let doc = Document::parse_with_options(
             source,
             ParsingOptions {
@@ -121,16 +136,41 @@ impl Visual {
             return None;
         }
         Some(Self {
-            body: body.into(),
-            presentation: presentation.into(),
-            view_box,
+            drawing: Drawing::Svg(Svg {
+                body: body.into(),
+                presentation: presentation.into(),
+                view_box,
+            }),
             title: title.into(),
             description: description.into(),
         })
     }
 
-    pub fn aspect_ratio(&self) -> f32 {
-        self.view_box[2] / self.view_box[3]
+    fn tikz(source: &str) -> Option<Self> {
+        let mut picture = source;
+        let mut caption = || {
+            let (line, rest) = picture.strip_prefix('%')?.split_once('\n')?;
+            picture = rest.trim_start();
+            Some(line.trim())
+        };
+        let title = caption().filter(|s| !s.is_empty()).unwrap_or("TikZ");
+        let description = caption().unwrap_or_default();
+        let body = picture
+            .strip_prefix(r"\begin{tikzpicture}")?
+            .strip_suffix(r"\end{tikzpicture}")?;
+        if body.trim().is_empty()
+            || body.contains(r"\begin{tikzpicture}")
+            || body.contains(r"\end{tikzpicture}")
+            || title.len() > 512
+            || description.len() > 2048
+        {
+            return None;
+        }
+        Some(Self {
+            title: title.into(),
+            description: description.into(),
+            drawing: Drawing::Tikz(picture.into()),
+        })
     }
 
     pub fn label(&self) -> String {
@@ -141,6 +181,12 @@ impl Visual {
         } else {
             format!("{}. {}", self.title, self.description)
         }
+    }
+}
+
+impl Svg {
+    pub fn aspect_ratio(&self) -> f32 {
+        self.view_box[2] / self.view_box[3]
     }
 
     pub fn svg(&self, ink: u32) -> String {

@@ -1,4 +1,6 @@
 {
+  "Diagramm wird gezeichnet …": "Drawing diagram …",
+  "TikZ-Diagramm konnte nicht gezeichnet werden.": "Unable to draw the TikZ diagram.",
   "Passe die Oberfläche und die Anzeige im Chat an.": "Customize the interface and what you see in chats.",
   "Verwalte die Modellanbieter für alle Konten.": "Manage model providers for all accounts.",
   "Verbinde eigene Modellanbieter für deine Chats.": "Connect your own model providers for your chats.",

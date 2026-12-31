@@ -1,5 +1,5 @@
 use super::*;
-use crate::markdown::{Alignment, Block, Table, Visual};
+use crate::markdown::{Alignment, Block, Drawing, Svg, Table, Visual};
 use gpui_kit::{
     Bounds, Corners, CursorStyle, DevicePixels, Element, ElementId, FontStyle, FontWeight,
     GlobalElementId, HighlightStyle, Hitbox, HitboxBehavior, InspectorElementId, InteractiveText,
@@ -418,7 +418,7 @@ fn render_table(table: &Table, confirmed: bool, notes: Option<Notes<'_>>) -> gpu
         )
 }
 
-fn render_visual(visual: &Visual) -> gpui_kit::Div {
+fn render_svg(visual: &Svg) -> impl IntoElement + use<> {
     const MAX_RASTER_EDGE: f32 = 3072.;
     const MAX_RASTER_PIXELS: f32 = 3_000_000.;
 
@@ -426,7 +426,7 @@ fn render_visual(visual: &Visual) -> gpui_kit::Div {
     let mut hash = DefaultHasher::new();
     let svg = visual.svg(crate::appearance::current().color(INK));
     svg.hash(&mut hash);
-    let graphic = canvas(
+    canvas(
         move |bounds, window, cx| {
             if !window.content_mask().bounds.intersects(&bounds) {
                 return None;
@@ -472,7 +472,18 @@ fn render_visual(visual: &Visual) -> gpui_kit::Div {
     )
     .w_full()
     .max_w(px(544. * ratio))
-    .aspect_ratio(ratio);
+    .aspect_ratio(ratio)
+}
+
+fn render_visual(visual: &Visual) -> gpui_kit::Div {
+    let graphic = match &visual.drawing {
+        Drawing::Svg(svg) => render_svg(svg).into_any_element(),
+        Drawing::Tikz(source) => super::tikz::Picture {
+            source: source.clone(),
+            description: visual.description.clone(),
+        }
+        .into_any_element(),
+    };
     div()
         .w_full()
         .min_w_0()

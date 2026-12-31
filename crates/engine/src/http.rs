@@ -149,7 +149,11 @@ pub fn route(root: &Path, path: &str, host: &str, encoding: &str) -> (Body, Asse
             // an older HTML entry must never get a newer WASM or script here.
             let bundled = matches!(
                 suffix,
-                "start.js" | "zentrale_web.js" | "zentrale_web_bg.wasm"
+                "start.js"
+                    | "zentrale_web.js"
+                    | "zentrale_web_bg.wasm"
+                    | "tikz-worker.js"
+                    | "zentrale_tikz.wasm"
             ) || suffix.starts_with("snippets/") && suffix.ends_with(".js")
                 || !suffix.contains('/') && suffix.ends_with(".css");
             if !bundled
@@ -281,6 +285,21 @@ mod tests {
         fs::write(app.join("VERSION"), b"0123456789abcdef0123\n").unwrap();
         fs::write(app.join("zentrale_web_bg.wasm.gz"), b"gzip").unwrap();
         fs::write(app.join("zentrale_web_bg.wasm.br"), b"brotli").unwrap();
+        fs::write(app.join("zentrale_tikz.wasm.br"), b"brotli").unwrap();
+        fs::write(app.join("tikz-worker.js"), b"worker").unwrap();
+        for (name, body) in [
+            ("tikz-worker.js", Body::File),
+            ("zentrale_tikz.wasm", Body::Brotli),
+        ] {
+            let path = format!("/app/0123456789abcdef0123/{name}");
+            let (response, asset) = route(&root, &path, "localhost", "br");
+            assert_eq!(response, body);
+            assert!(asset.cache.contains("immutable"));
+            assert_eq!(
+                route(&root, &path.replace("0123", "1234"), "localhost", "br").0,
+                Body::Missing
+            );
+        }
         fs::write(app.join("index.html"), b"entry").unwrap();
         let path = "/app/0123456789abcdef0123/zentrale_web_bg.wasm";
         let (body, asset) = route(&root, path, "localhost", "gzip, br");

@@ -22,7 +22,11 @@ async function template() {
     const runtime = readFileSync(
       join(directory, "zentrale_web_bg.wasm.gz"),
     ).toString("base64");
-    const notices = ["NOTO-SANS", "LUCIDE", "GPUI-KIT", "LOBE-ICONS"]
+    const tikz = readFileSync(
+      join(directory, "zentrale_tikz.wasm.gz"),
+    ).toString("base64");
+    const worker = readFileSync(join(directory, "tikz-worker.js"), "utf8");
+    const notices = ["NOTO-SANS", "LUCIDE", "GPUI-KIT", "LOBE-ICONS", "TIKZ"]
       .map((name) =>
         readFileSync(join(directory, `LICENSE-${name}.txt`), "utf8"),
       )
@@ -64,6 +68,10 @@ function inflate(id) {
     : Uint8Array.from(atob(data), ch => ch.charCodeAt(0));
   return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip")));
 }
+globalThis.zentraleTikz = async () => ({
+  module: await WebAssembly.compile(await inflate("tikz-runtime").arrayBuffer()),
+  url: URL.createObjectURL(new Blob([${JSON.stringify(worker)}], {type:"text/javascript"})),
+});
 async function start() {
   await init({ module_or_path: await inflate("runtime").arrayBuffer() });
   open_transcript(await inflate("transcript-data").text());
@@ -100,7 +108,7 @@ start().catch(error => {
 <html lang="de"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${digest}' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-${digest}' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; worker-src blob:; base-uri 'none'; form-action 'none'">
 <title>Zentrale (HTML)</title><style>
 body{margin:0;height:100dvh;overflow:hidden;background:var(--background,#fff);color:var(--foreground,#212232);font:16px system-ui}
 #startup{position:absolute;inset:45% 0 auto;text-align:center}
@@ -109,6 +117,7 @@ body{margin:0;height:100dvh;overflow:hidden;background:var(--background,#fff);co
 <body><main id="startup">Zentrale …</main><section id="panel" hidden></section>
 <ol id="accessible-transcript" hidden></ol><div id="response-status" role="status" aria-atomic="true"></div>
 <script id="transcript-data" type="application/gzip">__ZENTRALE_TRANSCRIPT_GZIP__</script>
+<script id="tikz-runtime" type="application/gzip">${tikz}</script>
 <script id="runtime" type="application/gzip">${runtime}</script>
 <script id="licenses" type="text/plain">${notices}</script>
 <script>${chunk.code}</script></body></html>\n`;

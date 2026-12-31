@@ -4,7 +4,7 @@ use crate::visual;
 use pulldown_cmark::{CodeBlockKind, Event::*, Options, Parser, Tag, TagEnd};
 use std::{borrow::Cow, ops::Range};
 
-pub use crate::visual::Visual;
+pub use crate::visual::{Drawing, Svg, Visual};
 pub use pulldown_cmark::Alignment;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -362,10 +362,13 @@ mod tests {
         assert_eq!(blocks[0].text, "Davor.");
         assert_eq!(blocks[2].text, "Danach.");
         let visual = blocks[1].visual.as_ref().unwrap();
-        assert_eq!(visual.aspect_ratio(), 3.);
+        let Drawing::Svg(svg) = &visual.drawing else {
+            panic!("expected SVG")
+        };
+        assert_eq!(svg.aspect_ratio(), 3.);
         assert_eq!(visual.label(), "Auswahl. Der Server ist erreichbar.");
-        assert!(visual.svg(0x9a8bcd).contains("A &amp; B"));
-        assert!(visual.svg(0x9a8bcd).contains("color=\"#9a8bcd\""));
+        assert!(svg.svg(0x9a8bcd).contains("A &amp; B"));
+        assert!(svg.svg(0x9a8bcd).contains("color=\"#9a8bcd\""));
         assert!(!accessible_answer(&answer).contains("<svg"));
         assert!(accessible_answer(&answer).contains(&visual.label()));
         let open = format!("Davor.\n\n{}", figure.trim_end_matches("-->"));
@@ -414,8 +417,11 @@ mod tests {
         let blocks = parse_answer(&source);
         assert_eq!(blocks.len(), 3);
         let visual = blocks[1].visual.as_ref().unwrap();
-        assert!(visual.svg(0).contains("marker-end=\"url(#arrow)\""));
-        assert!(!visual.svg(0).contains("<!--"));
+        let Drawing::Svg(svg) = &visual.drawing else {
+            panic!("expected SVG")
+        };
+        assert!(svg.svg(0).contains("marker-end=\"url(#arrow)\""));
+        assert!(!svg.svg(0).contains("<!--"));
         assert_eq!(blocks[2].heading, 2);
         assert_eq!(
             accessible_answer(&source),

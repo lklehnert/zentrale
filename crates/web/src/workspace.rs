@@ -36,6 +36,7 @@ pub(crate) mod response;
 mod settings;
 mod sharing;
 mod side;
+mod tikz;
 use crate::appearance::{
     ACCENT, BACKGROUND, CODE, HOVER, INK, LINE, MUTED, NAVIGATION, SURFACE, TINT, Tone, kit_button,
 };
