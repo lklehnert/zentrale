@@ -79,6 +79,25 @@ class TerminalTest(unittest.TestCase):
         self.input(process, b"exit 7\n")
         self.assertEqual(process.wait(timeout=5), 7)
 
+    def test_resize_immediately_after_ready_survives_slow_initial_geometry(self):
+        process = self.start(bootstrap="""
+import fcntl, runpy, sys, termios, time
+
+ioctl = fcntl.ioctl
+def delayed(fd, operation, *args):
+    if fd == 0 and operation == termios.TIOCSWINSZ:
+        time.sleep(0.2)
+    return ioctl(fd, operation, *args)
+
+fcntl.ioctl = delayed
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name='__main__')
+""")
+        self.send(process, {"type": "resize", "cols": 115, "rows": 48})
+        self.input(process, b"stty size; exit 0\n")
+        self.until(process, b"48 115\r\n")
+        self.assertEqual(process.wait(timeout=5), 0)
+
     def test_disconnect_kills_child(self):
         process = self.start("sleep 30")
         process.stdin.close()

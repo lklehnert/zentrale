@@ -33,6 +33,8 @@ def run_terminal(child, namespace_init=False, protocol=False):
         if not (1 <= cols <= 1000 and 1 <= rows <= 1000):
             raise ValueError("invalid terminal geometry")
     parent = os.getpid()
+    if protocol:
+        initialized, notify = os.pipe()
     pid, master = pty.fork()
     if pid == 0:
         try:
@@ -47,6 +49,10 @@ def run_terminal(child, namespace_init=False, protocol=False):
                     os._exit(125)
             os.environ["TERM"] = "xterm-256color"
             fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+            if protocol:
+                os.close(initialized)
+                os.write(notify, b"1")
+                os.close(notify)
             child()
         except BaseException as error:
             print("Terminal startup failed: " + str(error), file=sys.stderr, flush=True)
@@ -69,6 +75,12 @@ def run_terminal(child, namespace_init=False, protocol=False):
     os.set_blocking(master, False)
     try:
         if protocol:
+            # A resize sent immediately after READY must not be overwritten
+            # by the child's initial TIOCSWINSZ.
+            os.close(notify)
+            with os.fdopen(initialized, "rb") as ready_pipe:
+                if ready_pipe.read(1) != b"1":
+                    return 125
             os.write(1, b"\x00ZENTRALE_TERMINAL_READY\n")
         while True:
             readable = [master]
