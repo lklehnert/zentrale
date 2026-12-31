@@ -7,7 +7,15 @@ pub const BASE: &str = "Answer in the user's language. Complete and verify the r
 pub const PRIVATE: &str =
     "Temporary chat. No durable memory. Use VM networking only for required downloads.";
 
-pub const VISUAL: &str = "Only when it clarifies a layout, process or comparison, use a standalone Markdown block:\n<!-- zentrale-visual v1\n<svg viewBox=\"0 0 360 120\"><title>…</title><desc>…</desc>…</svg>\n-->\nUse simple SVG shapes, paths and text with presentation attributes.";
+pub const VISUAL: &str = r#"Only add a diagram when it clarifies a layout, process or comparison. Write the following HTML comment directly in the answer, with a blank line before and after. Keep both delimiter lines exactly as shown, starting at column 1. Never wrap the diagram in backticks or a fenced code block (including markdown, svg or html). Replace the example SVG with simple shapes, paths and text using presentation attributes.
+
+<!-- zentrale-visual v1
+<svg viewBox="0 0 160 60">
+<title>Progress</title><desc>Three quarters complete</desc>
+<rect x="4" y="20" width="152" height="20" fill="none" stroke="currentColor"/>
+<rect x="4" y="20" width="114" height="20" fill="currentColor"/>
+</svg>
+-->"#;
 
 pub fn guidance(names: &str, private: bool, mail: bool, web: bool, configured_web: bool) -> String {
     let tools: BTreeSet<_> = names.split_whitespace().collect();
