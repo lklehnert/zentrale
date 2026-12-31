@@ -122,7 +122,11 @@ pub(super) fn public(key: &Value, personal: bool) -> Form {
     let value = text(key, "publicKey");
     let mut form = Form::new(title, tr("Schließen"), "", json!({})).readonly(title, value);
     forms::copy(&form.controls, tr("Öffentlichen Schlüssel kopieren"), value);
-    for caption in [text(key, "fingerprint"), text(key, "usage")] {
+    for caption in [
+        text(key, "name"),
+        text(key, "fingerprint"),
+        text(key, "usage"),
+    ] {
         if !caption.is_empty() {
             form = form.note(caption)
         }
