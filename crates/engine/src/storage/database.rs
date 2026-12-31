@@ -12,7 +12,8 @@ use std::time::Duration;
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const APPLICATION: u32 = u32::from_be_bytes(*b"ZENT");
-const VERSION: u32 = 13;
+const VERSION: u32 = 14;
+const ROLLUP: &str = include_str!("../usage/rollup.sql");
 // Unbound session hashes survive only as import history. They cannot be
 // attached to the initial administrator or presented as a login receipt.
 const RETIRE_SESSIONS: &str = "INSERT INTO imported_settings SELECT 'unbound-sessions',
@@ -57,6 +58,33 @@ static DDL: LazyLock<String> = LazyLock::new(|| {
 ").unwrap();
     }
     ddl.push_str(include_str!("../indexes.sql"));
+    ddl.push_str(include_str!("../usage/daily.sql"));
+    // The same grouping and per-charge rounding apply during migration and
+    // normal writes. Unlinking a deleted chat only changes parent_id.
+    for (name, event, row, op) in [
+        ("insert", "AFTER INSERT", "NEW", "+"),
+        ("delete", "BEFORE DELETE", "OLD", "-"),
+        ("remove", "BEFORE UPDATE OF data,created_at", "OLD", "-"),
+        ("replace", "AFTER UPDATE OF data,created_at", "NEW", "+"),
+    ] {
+        let delta = ROLLUP
+            .replace("@rows@", &format!("ledger_row={row}.rowid"))
+            .replace("@op@", op);
+        let cleanup = if op == "-" {
+            "DELETE FROM usage_daily WHERE day=substr(OLD.created_at,1,10) AND requests=0;"
+        } else {
+            ""
+        };
+        writeln!(
+            ddl,
+            "CREATE TRIGGER IF NOT EXISTS usage_daily_{name} {event} ON usage_ledger
+            WHEN json_type({row}.data,'$.attribution') IS NOT NULL BEGIN
+            {delta}
+            {cleanup}
+            END;"
+        )
+        .unwrap();
+    }
     // The predicate must be identical for SQLite to select this partial index.
     writeln!(ddl, "CREATE INDEX IF NOT EXISTS transcript_offsets ON transcript(parent_id,created_at,id) WHERE kind='message' AND NOT {UTC};").unwrap();
     ddl.push_str(include_str!("../conversations.sql"));
@@ -166,6 +194,13 @@ fn upgrade(db: &Connection, version: u32) -> Result<()> {
     }
     if version < 13 {
         db.execute_batch(RETIRE_SESSIONS)?;
+    }
+    if version < 14 {
+        db.execute_batch(&ROLLUP.replace("@op@", "+").replace(
+            "@rows@",
+            "ledger_row IN (
+            SELECT rowid FROM usage_ledger WHERE json_type(data,'$.attribution') IS NOT NULL)",
+        ))?;
     }
     Ok(())
 }

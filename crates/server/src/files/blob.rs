@@ -1,7 +1,7 @@
 //! Store and serve attachment bytes in bounded chunks.
 use super::*;
 use hyper::body::{Body, Frame};
-use rusqlite::{MAIN_DB, OpenFlags, blob::Blob};
+use rusqlite::{MAIN_DB, blob::Blob};
 use std::{
     fs::File,
     io::{self, Write},
@@ -44,16 +44,6 @@ impl Staged {
         }
         Ok(meta)
     }
-}
-
-// Keep the read snapshot off the application's writer connection. The
-// authorization query and the blob read use the same snapshot.
-pub fn snapshot(app: &App) -> Result<Connection> {
-    let path = app.store()?.db.path().ok_or(Error::Internal)?.to_owned();
-    let db = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    db.busy_timeout(Duration::from_secs(5))?;
-    db.execute_batch("BEGIN")?;
-    Ok(db)
 }
 
 pub struct Entry {

@@ -136,7 +136,7 @@ async fn download(
 ) -> Result<Response> {
     let save = args.get("download").is_some_and(|s| s == "1");
     blocking(move || {
-        let db = blob::snapshot(&app)?;
+        let db = app.read_snapshot()?;
         let user = app.require(&db, &headers)?;
         let (a, ..) = chat::header(&db, text(&user, "id"), &agent, "")?;
         let action = attachments::request(&file, false, save, text(&a, "projectId").is_empty(), 0);
@@ -297,7 +297,7 @@ async fn export(
     headers: HeaderMap,
 ) -> Result<Response> {
     blocking(move||{
-        let db=blob::snapshot(&app)?;
+        let db=app.read_snapshot()?;
         let user=app.require(&db,&headers)?;
         let caller=text(&user,"id");
         let (a,_,_,workspace)=chat::header(&db,caller,&agent,"")?;

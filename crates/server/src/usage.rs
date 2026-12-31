@@ -53,6 +53,7 @@ fn diagnostic(row: &Value) -> Value {
     let mut trace = chat::project(
         row,
         "createdAt modelId purpose durationMillis attemptCount reasoningLevel
+         requestStartMillis streamStartMillis firstAnswerMillis verificationStartMillis
          tokensKnown inputTokens outputTokens cacheReadKnown cachedTokens outcome
          estimatedSystemTokens estimatedToolTokens estimatedConversationTokens
          estimatedRuntimeTokens sharedMessages messageCount prefixChange",
@@ -98,4 +99,76 @@ pub fn report(db: &Connection, args: &Value, owner: Option<&str>) -> Result<Valu
         [owner],
     )?;
     Ok(json!({"usageReport":data,"users":users,"modelProviders":models::providers(db, owner)?}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn daily_reports_preserve_attribution_across_migration_and_ledger_changes() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("usage.sqlite");
+        let db = database::prepare(&path).unwrap();
+        db.execute_batch(
+            "DROP TRIGGER usage_daily_insert; DROP TRIGGER usage_daily_delete;
+             DROP TRIGGER usage_daily_remove; DROP TRIGGER usage_daily_replace;
+             DROP TABLE usage_daily; DROP VIEW usage_facts; DROP INDEX legacy_usage_day;
+             PRAGMA user_version=13;
+             INSERT INTO conversations(kind,id,data) VALUES ('agent','chat','{\"chatOwnerId\":\"alice\"}');",
+        ).unwrap();
+        let add = |db: &Connection, key: &str, data: Value| {
+            db.execute(
+                "INSERT INTO usage_ledger(kind,id,parent_id,created_at,data)
+                VALUES ('usage',?1,'chat','2026-12-30 00:01:00',?2)",
+                params![key, data],
+            )
+            .unwrap();
+        };
+        let row = json!({"attribution":{"userId":"alice"},"inputTokens":12,"cachedTokens":2,"outputTokens":5,
+            "cacheWriteTokens":6,"cacheWriteLongTokens":2,"realCost":0.5,"costKnown":true,"estimated":true});
+        add(&db, "initial", row.clone());
+        add(
+            &db,
+            "other",
+            json!({"attribution":{"userId":"bob","projectId":"team"}}),
+        );
+        add(&db, "legacy", json!({"inputTokens":1,"cachedTokens":2}));
+        add(&db, "anonymous", json!({"attribution":null}));
+        drop(db);
+        let db = database::prepare(&path).unwrap();
+        let args = json!({"from":"2026-12-30","to":"2026-12-31","userId":"bob"});
+        let get = |owner| report(&db, &args, owner).unwrap()["usageReport"].clone();
+        assert_eq!(get(None)[0]["projectId"], "team");
+        let own = get(Some("alice"));
+        assert_eq!(own.as_array().unwrap().len(), 1);
+        for (key, n) in [
+            ("requestCount", 2),
+            ("inputTokens", 13),
+            ("cachedTokens", 4),
+            ("uncachedTokens", 10),
+            ("cacheWriteTokens", 6),
+            ("cacheWriteLongTokens", 2),
+            ("unknownPrices", 1),
+            ("estimatedCosts", 1),
+        ] {
+            assert_eq!(own[0][key], n, "{key}");
+        }
+        add(&db, "new", row);
+        assert_eq!(get(Some("alice"))[0]["realCost"], 1.);
+        db.execute("UPDATE usage_ledger SET data=json_set(data,'$.attribution.userId','bob') WHERE id='initial'", []).unwrap();
+        db.execute(
+            "UPDATE conversations SET data=json_set(data,'$.chatOwnerId','bob')",
+            [],
+        )
+        .unwrap();
+        db.execute("UPDATE usage_ledger SET parent_id='' WHERE id='new'", [])
+            .unwrap();
+        assert_eq!(get(Some("alice"))[0]["requestCount"], 1);
+        assert_eq!(get(Some("alice"))[0]["realCost"], 0.5);
+        db.execute("DELETE FROM usage_ledger WHERE id='new'", [])
+            .unwrap();
+        assert_eq!(get(Some("alice")), json!([]));
+        assert_eq!(get(None).as_array().unwrap().len(), 2);
+    }
 }

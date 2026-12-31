@@ -1146,6 +1146,11 @@ async fn model_step<F: Future<Output = Result<bool>>>(
             None
         };
         let attempt_started = tokio::time::Instant::now();
+        // Record only elapsed times. SDK progress and hidden reasoning never
+        // enter the transcript or the usage diagnostics.
+        let elapsed = || started.elapsed().as_millis() as u64;
+        let mut phases = json!({});
+        let mut first_answer = None;
         let wire = inference::call(
             &runner.routes,
             inference::Request {
@@ -1156,12 +1161,24 @@ async fn model_step<F: Future<Output = Result<bool>>>(
                 private: request.private,
                 collateral: &app.collateral,
             },
+            |phase| {
+                let key = match phase {
+                    verified::Phase::Setup => return,
+                    verified::Phase::Request => "requestStartMillis",
+                    verified::Phase::Stream => "streamStartMillis",
+                    verified::Phase::Verification => "verificationStartMillis",
+                };
+                if phases[key].is_null() {
+                    phases[key] = elapsed().into();
+                }
+            },
             |update| match update {
                 Update::Preview(text) => {
                     let preview = stream::visible_preview(text);
                     if preview.is_empty() {
                         Ok(())
                     } else {
+                        first_answer.get_or_insert_with(elapsed);
                         notify(Update::Preview(preview))
                     }
                 }
@@ -1192,17 +1209,25 @@ async fn model_step<F: Future<Output = Result<bool>>>(
                 _ => Error::from(failure.message()),
             }
         })?;
-        finish(request, purpose, &wire.result, wire.functions).map_err(|failure| {
-            if !request.private {
-                eprintln!(
-                    "model reply rejected: {} (provider: {}, elapsed_ms: {})",
-                    failure.diagnostic(),
-                    request.endpoint.kind(),
-                    attempt_started.elapsed().as_millis()
-                );
-            }
-            Error::from(failure.message())
-        })
+        let (step, mut counters) =
+            finish(request, purpose, &wire.result, wire.functions).map_err(|failure| {
+                if !request.private {
+                    eprintln!(
+                        "model reply rejected: {} (provider: {}, elapsed_ms: {})",
+                        failure.diagnostic(),
+                        request.endpoint.kind(),
+                        attempt_started.elapsed().as_millis()
+                    );
+                }
+                Error::from(failure.message())
+            })?;
+        if let Some(first) = first_answer {
+            counters["firstAnswerMillis"] = first.into();
+        }
+        for (key, value) in phases.as_object().unwrap() {
+            counters[key] = value.clone();
+        }
+        Ok((step, counters))
     };
     let ((step, mut counters), attempts) = if purpose == "chat" {
         retry_operation(notify, call).await?

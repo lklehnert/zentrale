@@ -25,6 +25,7 @@ pub(super) async fn run(
     kind: &str,
     routes: &Routes,
     request: &Request<'_>,
+    progress: impl FnMut(Phase),
     notify: impl FnMut(Update<'_>) -> crate::Result<()>,
 ) -> Result<Value, Failure> {
     let key = request.key.unwrap_or(&request.endpoint.key);
@@ -39,7 +40,7 @@ pub(super) async fn run(
         sdk::start(kind, key, request.body, routes, request.network, collateral).await?;
     let child = &mut worker.child;
     let output = child.stdout.take().ok_or(Failure::Connection)?;
-    let result = read(kind, output, notify, RESPONSE_IDLE_LIMIT).await?;
+    let result = read(kind, output, progress, notify, RESPONSE_IDLE_LIMIT).await?;
     if !child.wait().await?.success() {
         return Err(Failure::Connection);
     }
@@ -71,6 +72,7 @@ impl Phase {
 async fn read(
     kind: &str,
     output: impl tokio::io::AsyncRead + Unpin,
+    mut on_progress: impl FnMut(Phase),
     mut notify: impl FnMut(Update<'_>) -> crate::Result<()>,
     idle: Duration,
 ) -> Result<Value, Failure> {
@@ -119,7 +121,9 @@ async fn read(
             return Err(Failure::Invalid);
         }
         if let Some(progress) = data.get_mut("progress") {
-            phase = Some(serde_json::from_value(progress.take()).map_err(|_| Failure::Invalid)?);
+            let stage = serde_json::from_value(progress.take()).map_err(|_| Failure::Invalid)?;
+            on_progress(stage);
+            phase = Some(stage);
             continue;
         }
         phase = Some(Phase::Stream);
@@ -168,8 +172,14 @@ mod tests {
                 ] {
                     let (mut pipe, reader) = tokio::io::duplex(128);
                     pipe.write_all(frames.as_bytes()).await.unwrap();
-                    let result =
-                        read("redpill", reader, |_| panic!(), Duration::from_millis(5)).await;
+                    let result = read(
+                        "redpill",
+                        reader,
+                        |_| {},
+                        |_| panic!(),
+                        Duration::from_millis(5),
+                    )
+                    .await;
                     assert!(matches!(result, Err(Failure::SdkIdle(actual)) if actual == phase));
                 }
             });

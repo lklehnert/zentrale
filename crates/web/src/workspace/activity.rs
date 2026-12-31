@@ -174,6 +174,16 @@ fn usage_panel(data: Value) {
             )
             .trim_end_matches(", "),
         );
+        for (key, label) in [
+            ("requestStartMillis", tr("Modellanfrage nach {} ms")),
+            ("streamStartMillis", tr("Stream geöffnet nach {} ms")),
+            ("firstAnswerMillis", tr("Erster Antworttext nach {} ms")),
+            ("verificationStartMillis", tr("Abschlussprüfung nach {} ms")),
+        ] {
+            if let Some(ms) = r[key].as_u64() {
+                append(&group, "p", &fill(label, &[&ms]));
+            }
+        }
         if r["tokensKnown"] == true {
             append(
                 &group,

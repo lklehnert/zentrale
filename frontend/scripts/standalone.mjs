@@ -1311,6 +1311,9 @@ try {
     }),
   ]);
   expect(inferenceTraces[0].durationMillis).toBeGreaterThanOrEqual(1000);
+  expect(inferenceTraces[0].firstAnswerMillis).toBeLessThanOrEqual(
+    inferenceTraces[0].durationMillis,
+  );
   expect(JSON.stringify(inferenceTraces)).not.toContain("hidden usage field");
   expect(await report()).toEqual([
     expect.objectContaining({

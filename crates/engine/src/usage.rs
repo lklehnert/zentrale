@@ -3,8 +3,9 @@
 pub const SUMMARY: &str = include_str!("usage/summary.sql");
 pub const REPORT: &str = concat!(
     "WITH usage_window AS (
-        SELECT id,parent_id,data,created_at FROM usage_ledger
-        WHERE kind='usage' AND created_at>=:from_day AND created_at<:to_day
+        SELECT rowid AS id,parent_id,data,created_at FROM usage_ledger INDEXED BY legacy_usage_day
+        WHERE kind='usage' AND json_type(data,'$.attribution') IS NULL
+            AND created_at>=:from_day AND created_at<:to_day
     ), attributed AS (",
     include_str!("usage/attributed.sql"),
     ")\n",

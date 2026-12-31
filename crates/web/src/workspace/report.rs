@@ -72,6 +72,7 @@ fn name<'a>(data: &'a Value, group: &str, id: &'a str) -> &'a str {
 
 struct Report {
     personal: bool,
+    request: Cell<u64>,
     from: HtmlInputElement,
     to: HtmlInputElement,
     user: Option<HtmlSelectElement>,
@@ -90,10 +91,17 @@ pub(super) fn open(personal: bool) {
     } else {
         tr("Verbrauch aller Konten")
     };
-    let root = Form::new(title, tr("Schließen"), "", json!({}))
-        .settings_page()
-        .preview("div");
-    Report::mount(&root, personal);
+    let form = Form::new(title, tr("Aktualisieren"), "", json!({})).settings_page();
+    let root = append(&form.controls, "div", "");
+    root.set_class_name("preview");
+    let view = Report::mount(&root, personal);
+    form.execute(
+        move |_, _| {
+            let view = view.clone();
+            async move { Ok(forms::Submitted::Update(Box::new(move || view.refresh()))) }
+        },
+        |_| {},
+    );
 }
 
 impl Report {
@@ -106,6 +114,7 @@ impl Report {
         let now = Date::now();
         let view = Rc::new(Self {
             personal,
+            request: Cell::new(0),
             from: date(&filters, tr("Von (UTC)"), &day(now - 29. * DAY)),
             to: date(&filters, tr("Bis (exklusiv)"), &day(now + DAY)),
             user: (!personal).then(|| field(&filters, tr("Benutzer"), "select").unchecked_into()),
@@ -131,6 +140,8 @@ impl Report {
     }
 
     fn refresh(self: &Rc<Self>) {
+        let request = self.request.get().wrapping_add(1);
+        self.request.set(request);
         self.content.set_text_content(None);
         self.data.replace(Value::Null);
         let start = self.from.value_as_number();
@@ -152,13 +163,26 @@ impl Report {
         append(&self.content, "p", tr("Wird geladen …"));
         let args = json!({"from":self.from.value(),"to":self.to.value(),
             "userId":self.user.as_ref().map(HtmlSelectElement::value)});
-        let view = self.clone();
+        let view = Rc::downgrade(self);
         let query = if self.personal {
             "myUsageReport"
         } else {
             "usageReport"
         };
-        crate::watch::live(query, args, move |data, error| view.update(data, error));
+        // A report is a snapshot. Recomputing it on every chat update also
+        // stalls delivery of messages on the shared events socket.
+        wasm_bindgen_futures::spawn_local(async move {
+            let result = crate::browser::post(query, args).await;
+            if let Some(view) = view.upgrade()
+                && view.request.get() == request
+                && view.content.is_connected()
+            {
+                match result {
+                    Ok(data) => view.update(data, ""),
+                    Err(error) => view.update(Value::Null, &error),
+                }
+            }
+        });
     }
 
     fn update(self: &Rc<Self>, data: Value, error: &str) {

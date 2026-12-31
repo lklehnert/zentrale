@@ -190,6 +190,7 @@ struct Request {
 }
 struct Service {
     store: Mutex<Store>,
+    database: PathBuf,
     key: Zeroizing<[u8; 32]>,
     auth: accounts::Limiter,
     oidc: Option<oidc::Provider>,
@@ -207,6 +208,19 @@ struct Service {
 impl Service {
     fn store(&self) -> Result<std::sync::MutexGuard<'_, Store>> {
         self.store.lock().map_err(|_| Error::Internal)
+    }
+    fn reader(&self) -> Result<Connection> {
+        let db = Connection::open_with_flags(
+            &self.database,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )?;
+        db.busy_timeout(std::time::Duration::from_secs(5))?;
+        Ok(db)
+    }
+    fn read_snapshot(&self) -> Result<Connection> {
+        let db = self.reader()?;
+        db.execute_batch("BEGIN")?;
+        Ok(db)
     }
     fn require(&self, db: &Connection, headers: &HeaderMap) -> Result<Value> {
         let user = self
@@ -311,6 +325,23 @@ async fn api(
     if matches!(req.query.as_str(), "refreshModels" | "testProvider") {
         return Ok(Json(models::refresh(&app, headers, req).await?).into_response());
     }
+    if matches!(
+        req.query.as_str(),
+        "status" | "usageReport" | "myUsageReport" | "usageSummary"
+    ) {
+        let data = blocking(move || {
+            let db = app.read_snapshot()?;
+            if req.query == "status" {
+                let setup = app.oidc.is_none() && !db.query_row("SELECT EXISTS(SELECT 1 FROM users)", [], |r| r.get::<_, bool>(0))?;
+                let user = app.account(&db, &token)?;
+                return Ok(json!({"status":{"needsSetup":setup,"oidc":app.oidc.is_some(),"authenticated":user.is_some(),"user":user}}));
+            }
+            let user = app.require(&db, &headers)?;
+            chat::read(&db, &user, &req)?.ok_or(Error::Internal)
+        })
+        .await?;
+        return Ok(Json(data).into_response());
+    }
     if matches!(req.query.as_str(), "vpnSettings" | "configureVpn") {
         return Ok(Json(vpn::manage(&app, headers, req).await?).into_response());
     }
@@ -376,12 +407,6 @@ async fn api(
         let app=app.clone();
         move ||{
             let mut store=app.store()?;
-            if req.query=="status" {
-                let setup=!store.db.query_row("SELECT EXISTS(SELECT 1 FROM users)",[],|r|r.get::<_,bool>(0))?;
-                let user=app.account(&store.db,&token)?;
-                let status=json!({"needsSetup":setup && app.oidc.is_none(),"oidc":app.oidc.is_some(),"authenticated":user.is_some(),"user":user});
-                return Ok(json!({"status":status}));
-            }
             let user=app.require(&store.db,&headers)?;
             if matches!(req.query.as_str(),"personalProviders"|"savePersonalProvider"){
                 let owner=text(&user,"id");
@@ -463,7 +488,10 @@ async fn events(
     let token = accounts::cookie(&headers);
     let account = blocking({
         let (app, token) = (app.clone(), token.clone());
-        move || app.account(&app.store()?.db, &token)?.ok_or(Error::Session)
+        move || {
+            app.account(&app.read_snapshot()?, &token)?
+                .ok_or(Error::Session)
+        }
     })
     .await?;
     Ok(ws
@@ -539,6 +567,13 @@ async fn listen(app: App, mut socket: WebSocket, token: String, account: Value) 
     let mut queries = HashMap::<String, Request>::new();
     let mut changes = app.changed.subscribe();
     let mut live = app.live.subscribe();
+    // Keep the connection and schema cache for the lifetime of the socket.
+    // Only the work for one frame batch holds a WAL snapshot.
+    let mut reader = blocking({
+        let app = app.clone();
+        move || app.reader()
+    })
+    .await?;
     let mut heartbeat = tokio::time::interval(Duration::from_secs(20));
     loop {
         let mut stream = None;
@@ -575,25 +610,28 @@ async fn listen(app: App, mut socket: WebSocket, token: String, account: Value) 
             .filter(|(k, _)| only.as_ref().is_none_or(|id| id == *k))
             .map(|(k, r)| (k.clone(), r.clone()))
             .collect();
-        let frames=blocking({
-            let (app,token,id)=(app.clone(),token.clone(),account["id"].clone());
-            move||{
-                let guard=app.store()?;
-                let db=&guard.db;
-                let user=app.account(db,&token)?.filter(|u|u["id"]==id).ok_or(Error::Session)?;
-                if let Some((id,body))=stream{
-                    chat::access(db,text(&user,"id"),&id)?;
-                    return Ok(vec![body])
-                }
-                Ok(work.into_iter().map(|(key,q)|{
-                    let result=match chat::read(db,&user,&q){
-                        Ok(Some(v))=>json!({"data":v}),
-                        other=>json!({"errors":[{"message":other.err().unwrap_or(Error::Invalid("Unbekannte Abfrage")).message()}]})
-                    };
-                    json!({"type":"query_result","requestId":key,"result":result}).to_string()
-                }).collect())
+        let (connection, frames) = blocking({
+            let (app, token, id) = (app.clone(), token.clone(), account["id"].clone());
+            move || {
+                let db = reader.transaction()?;
+                let user = app.account(&db, &token)?.filter(|u| u["id"] == id).ok_or(Error::Session)?;
+                let frames = if let Some((id, body)) = stream {
+                    chat::access(&db, text(&user, "id"), &id)?;
+                    vec![body]
+                } else {
+                    work.into_iter().map(|(key, q)| {
+                        let result = match chat::read(&db, &user, &q) {
+                            Ok(Some(v)) => json!({"data":v}),
+                            other => json!({"errors":[{"message":other.err().unwrap_or(Error::Invalid("Unbekannte Abfrage")).message()}]})
+                        };
+                        json!({"type":"query_result","requestId":key,"result":result}).to_string()
+                    }).collect()
+                };
+                drop(db);
+                Ok((reader, frames))
             }
         }).await?;
+        reader = connection;
         for body in frames {
             send(&mut socket, body).await?
         }
@@ -820,6 +858,7 @@ async fn serve() -> database::Result<()> {
     let turns = turns::Runner::new(&mut store)?;
     let app = Arc::new(Service {
         store: Mutex::new(store),
+        database: path.clone(),
         key,
         auth: Default::default(),
         oidc,

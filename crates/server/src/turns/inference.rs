@@ -116,13 +116,14 @@ pub(super) fn body(
 pub(super) async fn call(
     routes: &routes::Routes,
     request: Request<'_>,
+    progress: impl FnMut(verified::Phase),
     mut notify: impl FnMut(Update<'_>) -> Result<()>,
 ) -> std::result::Result<Reply, Failure> {
     let body = request.body;
     if let Some(kind) = request.endpoint.verified(crate::text(body, "model")) {
         let mut result = tokio::time::timeout(
             Duration::from_secs(300),
-            verified::run(kind, routes, &request, notify),
+            verified::run(kind, routes, &request, progress, notify),
         )
         .await
         .map_err(|_| Failure::Deadline)??;

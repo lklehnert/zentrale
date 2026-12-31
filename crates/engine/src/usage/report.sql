@@ -1,34 +1,25 @@
 , scoped AS (
-    SELECT substr(created_at, 1, 10) AS day,
-        coalesce(data->>'providerId', '') AS provider_id, coalesce(data->>'modelId', '') AS model_id,
-        user_id, project_id, coalesce(data->>'purpose', '') AS purpose,
-        coalesce(CAST(data->>'inputTokens' AS INTEGER), 0) AS input_tokens,
-        coalesce(CAST(data->>'cachedTokens' AS INTEGER), 0) AS cached_tokens,
-        data
-    FROM attributed WHERE (:user_filter = '' OR user_id = :user_filter)
-        AND (:project_filter = '' OR project_id = :project_filter)
+    SELECT * FROM usage_daily
+    WHERE day>=:from_day AND day<:to_day AND (:user_filter='' OR user_id=:user_filter)
+        AND (:project_filter='' OR project_id=:project_filter)
+    UNION ALL
+    SELECT f.day, f.provider_id, f.model_id, a.user_id, a.project_id, f.purpose,
+        f.input_tokens, f.cached_tokens, max(f.input_tokens-f.cached_tokens,0),
+        f.output_tokens, f.writes, f.long_writes, f.real_cost, f.fictional_cost,
+        f.unknown_prices, f.estimates, f.unknown_tokens, f.unknown_reads, f.unknown_writes, 1
+    FROM attributed a JOIN usage_facts f ON f.ledger_row=a.id
+    WHERE (:user_filter='' OR a.user_id=:user_filter) AND (:project_filter='' OR a.project_id=:project_filter)
 )
 SELECT json_object(
-    'day', day,
-    'providerId', provider_id,
-    'modelId', model_id,
-    'userId', user_id,
-    'projectId', project_id,
-    'purpose', purpose,
-    'inputTokens', sum(input_tokens),
-    'cachedTokens', sum(cached_tokens),
-    'uncachedTokens', sum(max(input_tokens-cached_tokens, 0)),
-    'outputTokens', sum(coalesce(CAST(data->>'outputTokens' AS INTEGER), 0)),
-    'cacheWriteTokens', sum(coalesce(CAST(data->>'cacheWriteTokens' AS INTEGER), 0)),
-    'cacheWriteLongTokens', sum(coalesce(CAST(data->>'cacheWriteLongTokens' AS INTEGER), 0)),
-    'realCost', coalesce(sum(CAST(data->>'realCost' AS REAL)) FILTER (WHERE data->>'costKnown'), 0),
-    'fictionalCost', coalesce(sum(CAST(data->>'fictionalCost' AS REAL)) FILTER (WHERE data->>'costKnown'), 0),
-    'unknownPrices', count(*) FILTER (WHERE NOT coalesce(data->>'costKnown', false)),
-    'estimatedCosts', count(*) FILTER (WHERE (data->>'costKnown') AND (data->>'estimated')),
-    'unknownTokenCounts', count(*) FILTER (WHERE NOT coalesce(data->>'tokensKnown', false)),
-    'unknownCacheReads', count(*) FILTER (WHERE NOT coalesce(data->>'cacheReadKnown', false)),
-    'unknownCacheWrites', count(*) FILTER (WHERE NOT coalesce(data->>'cacheWriteKnown', false)),
-    'requestCount', count(*)
+    'day', day, 'providerId', provider_id, 'modelId', model_id,
+    'userId', user_id, 'projectId', project_id, 'purpose', purpose,
+    'inputTokens', sum(input_tokens), 'cachedTokens', sum(cached_tokens),
+    'uncachedTokens', sum(uncached_tokens), 'outputTokens', sum(output_tokens),
+    'cacheWriteTokens', sum(writes), 'cacheWriteLongTokens', sum(long_writes),
+    'realCost', sum(real_cost), 'fictionalCost', sum(fictional_cost),
+    'unknownPrices', sum(unknown_prices), 'estimatedCosts', sum(estimates),
+    'unknownTokenCounts', sum(unknown_tokens), 'unknownCacheReads', sum(unknown_reads),
+    'unknownCacheWrites', sum(unknown_writes), 'requestCount', sum(requests)
 )
 FROM scoped GROUP BY day, provider_id, model_id, user_id, project_id, purpose
 ORDER BY day DESC, provider_id, model_id, user_id, project_id, purpose
