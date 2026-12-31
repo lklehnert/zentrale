@@ -53,8 +53,8 @@ jobs:
           trap 'rm -f "$log"' EXIT
           ZENTRALE_SSH_KEYGEN=/tmp/zentrale-keygen make e2e 2>&1 | tee "$log" || {
             status=$?
-            # Keep the failing assertion and stack visible in check annotations.
-            details=$(tail -c 8000 "$log")
+            # GitHub truncates the end of annotations past 4096 characters.
+            details=$(tail -c 3800 "$log")
             details=${details//'%'/'%25'}
             details=${details//$'\r'/'%0D'}
             details=${details//$'\n'/'%0A'}
