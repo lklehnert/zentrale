@@ -5,6 +5,8 @@ use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, symlink};
 use std::process::{Command, Stdio};
 
+mod key_names;
+
 type Secret = Zeroizing<Vec<u8>>;
 
 fn keygen(args: &[&str], input: &[u8]) -> io::Result<Secret> {
@@ -207,8 +209,11 @@ impl Temporary {
 const UNKNOWN: &str = "SSH-Schlüssel nicht verfügbar.";
 const MANAGED: &str = "native-ssh/";
 fn fingerprint(key: &str) -> Result<String> {
-    let out =
-        keygen(&["-l", "-f", "/dev/stdin"], format!("{key}\n").as_bytes()).map_err(|_| UNKNOWN)?;
+    let out = keygen(
+        &["-l", "-E", "sha256", "-f", "/dev/stdin"],
+        format!("{key}\n").as_bytes(),
+    )
+    .map_err(|_| UNKNOWN)?;
     Ok(std::str::from_utf8(&out)
         .ok()
         .and_then(|s| s.split_whitespace().nth(1))
@@ -216,14 +221,25 @@ fn fingerprint(key: &str) -> Result<String> {
         .into())
 }
 
+fn set_default_name(key: &mut Value) {
+    if text(key, "name").is_empty()
+        && let Some(name) = key_names::from_fingerprint(text(key, "fingerprint"))
+    {
+        key["name"] = name.into();
+    }
+}
+
 pub fn keyring(db: &Connection, owner: &str) -> Result<Value> {
-    let keys=chat::rows(db,
+    let mut keys=chat::rows(db,
         "SELECT json_set(k.data,'$.canDelete',json(CASE WHEN EXISTS(
            SELECT 1 FROM targets t WHERE t.kind IN ('machine','pool') AND t.data->>'keyId'=k.data->>'id')
            THEN 'false' ELSE 'true' END), '$.usages',json((SELECT json_group_array(json_object(
               'kind',t.kind,'name',t.data->>'name')) FROM targets t WHERE t.kind IN ('machine','pool')
               AND t.owner_id=k.owner_id AND t.data->>'keyId'=k.data->>'id')))
          FROM targets k WHERE k.kind='ssh_key_name' AND k.id LIKE 'native-ssh/%' AND k.owner_id=? ORDER BY k.created_at",[owner])?;
+    for key in &mut keys {
+        set_default_name(key);
+    }
     let hosts = chat::rows(
         db,
         "SELECT data FROM targets WHERE kind='agent_ssh_host' AND id LIKE 'native-ssh/%' AND owner_id=? ORDER BY created_at",
@@ -298,7 +314,7 @@ pub fn manage(store: &mut Store, user: &Value, op: &str, args: &Value) -> Result
         let compat = args["compatibility"] == true;
         let secret = generate(compat)?;
         let key = public(&secret, compat)?;
-        let meta = json!({"ownerId":owner,"id":key_id,"publicKey":key,"fingerprint":fingerprint(&key)?,"canDelete":true});
+        let mut meta = json!({"ownerId":owner,"id":key_id,"publicKey":key,"fingerprint":fingerprint(&key)?,"canDelete":true});
         if store.db.query_row(
             "SELECT EXISTS(SELECT 1 FROM targets WHERE kind='ssh_key_name' AND id=?)",
             [&name],
@@ -319,6 +335,7 @@ pub fn manage(store: &mut Store, user: &Value, op: &str, args: &Value) -> Result
                 },
             )
             .map_err(|_| Error::Internal)?;
+        set_default_name(&mut meta);
         return Ok(meta);
     }
     let ring = keyring(&store.db, owner)?;
@@ -395,4 +412,32 @@ pub fn machine_key(
         }
     }
     Err(UNKNOWN.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn public_key_metadata_names_unnamed_keys_and_keeps_custom_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = crate::database::prepare(&dir.path().join("keys.sqlite")).unwrap();
+        let fingerprint = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        for (id, name) in [(1, None), (2, Some("Jump host"))] {
+            db.execute(
+                "INSERT INTO targets(kind,id,data) VALUES ('ssh_key_name',?,?)",
+                (
+                    format!("{MANAGED}{id}"),
+                    json!({"id":id,"ownerId":"owner","fingerprint":fingerprint,"name":name}),
+                ),
+            )
+            .unwrap();
+        }
+        let ring = keyring(&db, "owner").unwrap();
+        let keys = ring["sshKeys"].as_array().unwrap();
+        for (id, name) in [(1, "mistybrook57"), (2, "Jump host")] {
+            let key = keys.iter().find(|key| key["id"] == id).unwrap();
+            assert_eq!(key["name"], name);
+        }
+    }
 }

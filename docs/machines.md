@@ -28,7 +28,9 @@ the backend, including retained connections. Reassign projects and finish active
 jobs, editors and terminals before converting a working machine to this role.
 Pool members reference standalone gateways through `jumps`.
 
-Under **Keys → Own keys → Actions → Rename**, set a recognizable key name.
+Unnamed SSH keys use two words and two digits derived from their public
+fingerprint, matching `add-private-ssh-key`. Under **Keys → Own keys → Actions →
+Rename**, you can set your own name.
 The name appears in machine and repository key selectors and pool access details.
 Renaming preserves the public/private key, its identifier and all existing uses.
 
