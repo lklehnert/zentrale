@@ -24,7 +24,6 @@ mod files;
 mod git;
 mod goals;
 mod history;
-mod keys;
 mod machines;
 mod menu;
 mod models;

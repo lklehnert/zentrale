@@ -57,7 +57,7 @@
 #panel select[data-picker][hidden] { display: none; }
 #panel .pool-config-editor:not([hidden]) {
   box-sizing: border-box;
-  height: clamp(180px, 52dvh, 640px);
+  height: clamp(180px, 41dvh, 640px);
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -68,6 +68,19 @@
   padding-inline-start: 1.5rem;
   overflow: auto;
   user-select: text;
+}
+#panel .pool-machine-ids pre {
+  overflow: auto;
+  max-height: 14rem;
+  user-select: text;
+}
+#panel .public-ssh-key {
+  display: block;
+  overflow-wrap: anywhere;
+  user-select: all;
+  margin-block: .5rem;
+  max-height: 6rem;
+  overflow: auto;
 }
 #panel[data-inline] .command-options {
   position: relative;

@@ -14,7 +14,7 @@ use web_sys::{
 };
 
 thread_local! {
-    static ACTIVE: Cell<Option<DialogId>> = const { Cell::new(None) };
+    static ACTIVE: Cell<Option<(DialogId, bool)>> = const { Cell::new(None) };
     static TRIGGER: RefCell<Option<HtmlElement>> = const { RefCell::new(None) };
 }
 
@@ -87,8 +87,14 @@ fn entries(data: &Value, actions: &Value) -> Vec<Entry> {
         add(
             key.into(),
             text(action, "label"),
-            if key.starts_with('/') { key } else { "" },
-            tr("Aktionen"),
+            if key.starts_with('/') {
+                key
+            } else {
+                text(action, "hint")
+            },
+            action["keywords"]
+                .as_str()
+                .unwrap_or_else(|| tr("Aktionen")),
             true,
         );
     }
@@ -118,8 +124,9 @@ fn entries(data: &Value, actions: &Value) -> Vec<Entry> {
 }
 
 fn closed() -> Option<HtmlElement> {
-    ACTIVE.set(None);
-    crate::watch::close();
+    if let Some((_, true)) = ACTIVE.take() {
+        crate::watch::close();
+    }
     let _ = overlay().remove_attribute("data-kit-palette");
     TRIGGER.take()
 }
@@ -134,7 +141,7 @@ fn overlay() -> web_sys::Element {
 
 pub(crate) fn dismiss() {
     dialogs::in_window(|window, cx| {
-        if let Some(id) = ACTIVE.get() {
+        if let Some((id, _)) = ACTIVE.get() {
             let trigger = closed();
             window.close_dialog_by_id(id, cx);
             dialogs::restore_focus(window, trigger);
@@ -247,7 +254,7 @@ pub(super) fn open(actions: Value, include_chats: bool, run: impl Fn(String) + '
                 })
                 .on_close(|_, window, _| dialogs::restore_focus(window, closed()))
         });
-        ACTIVE.set(Some(id));
+        ACTIVE.set(Some((id, include_chats)));
         let _ = overlay().set_attribute("data-kit-palette", "");
         if include_chats {
             crate::watch::subscribe(

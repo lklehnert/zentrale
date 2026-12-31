@@ -1,164 +1,210 @@
+//! A document owns its targets. Only public client keys leave the server.
 use super::*;
-use crate::forms::{append, element};
-use web_sys::{Element, HtmlInputElement};
-use zentrale_engine::config;
+use wasm_bindgen_futures::spawn_local;
+use web_sys::{Element, HtmlTextAreaElement};
 
-const SAVE: &str = "saveMachine";
+const EXAMPLE: &str = r#"machines:
+  - id: gateway
+    host: gateway.example.org
+    user: ssh
+    jump_host_only: true
+    known_hosts: |
+      gateway.example.org ssh-ed25519 AAAA…
+  - id: worker
+    host: worker.internal
+    user: runner
+    jumps: [gateway]
+    known_hosts: |
+      worker.internal ssh-ed25519 AAAA…"#;
 
-pub(in crate::workspace) fn machine(data: &Value, owner: &str, mut v: Value) {
-    let new = v["id"].is_null();
-    if new {
-        let id = match receipt_id() {
-            Ok(id) => id,
-            Err(why) => return inspect("SSH", &why),
-        };
-        v = json!({"id":id,"port":22,"sandbox":"auto"});
-    }
-    v["ownerId"] = json!(owner);
-    let title = if new {
-        tr("Neue Fernmaschine")
-    } else {
-        tr("Maschine bearbeiten")
-    };
-    let mut form = Form::new(title, tr("Speichern"), SAVE, json!({"input":v}));
-    if new {
-        form = form.page(tr("Wie erreichen wir die Maschine?"))
-    }
-    form = form
-        .field("input.name", "Name", "text", text(&v, "name"))
-        .field("input.host", "Host", "text", text(&v, "host"))
-        .field("input.port", "SSH-Port", "number", &v["port"].to_string())
-        .field("input.user", tr("Benutzer"), "text", text(&v, "user"));
-    let port: HtmlInputElement = form.control("input.port");
-    port.set_min("1");
-    port.set_max("65535");
-    port.set_step("1");
-    if new {
-        form = form.page(tr("Wie meldet sich die Zentrale an?"))
-    }
-    keys::selector(&mut form, data, &v, "machine", Some(!owner.is_empty()));
-    let page = form.controls.clone();
-    let route = append(&page, "details", "");
-    append(&route, "summary", tr("SSH-Route"));
-    if v["jumpHostOnly"] == true || !rows(&v, "jumps").is_empty() {
-        route.set_attribute("open", "").unwrap();
-    }
-    form.controls = route;
-    form = jumps(form, data, &v);
-    form = form.check(
-        "input.jumpHostOnly",
-        tr("Nur als Jump-Host verwenden"),
-        v["jumpHostOnly"] == true,
+pub(in crate::workspace) fn machines(personal: bool) {
+    load(
+        "machineConfiguration",
+        json!({"personal":personal}),
+        move |data| {
+            show(personal, None, &[], &data["machineConfiguration"]);
+        },
     );
-    let gpu = |v: &Value| {
-        v.as_str()
-            .is_some_and(|s| s.trim().eq_ignore_ascii_case("gpu"))
-    };
-    let properties = rows(&v, "properties");
-    let other = Value::Array(properties.iter().filter(|v| !gpu(v)).cloned().collect());
-    form.controls = page.clone();
-    form = form.check(
-        "detectGpu",
-        tr("GPU in der MicroVM verwenden"),
-        properties.iter().any(gpu),
-    );
-    let advanced = append(&page, "details", "");
-    advanced.set_class_name("machine-vm");
-    append(&advanced, "summary", tr("VM-Einstellungen"));
-    form.controls = advanced;
-    form = form.note(tr("Für NVIDIA die PCI-Liste leer lassen."));
-    form = form
-        .list("input.gpuDevices", tr("GPU-PCI-Geräte"), &v["gpuDevices"])
-        .list(
-            "input.properties",
-            tr("Eigenschaften (kommagetrennt)"),
-            &other,
-        )
-        .prepare(prepare);
-    form.controls = page;
-    if new { form.guided() } else { form.save() }
 }
 
-fn prepare(args: &mut Value) -> Result<(), String> {
-    let detect = args["detectGpu"].take() == true;
-    let m = &mut args["input"];
-    m["sandbox"] = "microvm".into();
-    m.as_object_mut().unwrap().remove("microVMCommand");
-    if detect && let Some(properties) = m["properties"].as_array_mut() {
-        properties.push(json!("GPU"));
+pub(in crate::workspace) fn pool(data: &Value, personal: bool, id: &str) {
+    let members = rows(data, "machines")
+        .iter()
+        .filter(|m| m["jumpHostOnly"] != true)
+        .map(|m| (text(m, "name").to_owned(), text(m, "id").to_owned()))
+        .collect::<Vec<_>>();
+    if id.is_empty() {
+        return show(
+            personal,
+            Some(""),
+            &members,
+            &json!({
+                "yaml":"id: \nname: \nmember_ids: []\n# known_hosts: |\n#   @cert-authority *.internal ssh-ed25519 AAAA…\n"
+            }),
+        );
     }
-    if let Some(devices) = m["gpuDevices"].as_array_mut() {
-        for d in devices {
-            if let Value::String(pci) = d {
-                pci.make_ascii_lowercase()
-            }
+    let id = id.to_owned();
+    load("managedPoolConfiguration", json!({"id":id}), move |data| {
+        show(
+            personal,
+            Some(&id),
+            &members,
+            &data["managedPoolConfiguration"],
+        );
+    });
+}
+
+fn public_keys(parent: &Element, keys: &[Value]) {
+    if keys.is_empty() {
+        forms::append(
+            parent,
+            "p",
+            tr("Nach dem Speichern stehen hier die öffentlichen SSH-Schlüssel bereit."),
+        );
+        return;
+    }
+    forms::append(parent, "h3", tr("Öffentliche SSH-Schlüssel"));
+    forms::append(
+        parent,
+        "p",
+        tr("Füge pro Ziel einen der beiden Schlüssel in ~/.ssh/authorized_keys ein."),
+    );
+    for target in keys {
+        let (name, actions) = settings::list_row(parent);
+        let id = text(target, "id");
+        let label = text(target, "name");
+        forms::append(&name, "strong", label);
+        if label != id {
+            forms::append(&name, "code", id);
+        }
+        let details = forms::append(&name, "details", "");
+        forms::append(&details, "summary", tr("Schlüssel anzeigen"));
+        for (field, title) in [
+            ("postQuantum", tr("Post-Quantum kopieren")),
+            ("compatible", tr("Kompatiblen Schlüssel kopieren")),
+        ] {
+            let public = text(&target["sshKeys"], field);
+            forms::copy(&actions, title, public);
+            forms::append(&details, "code", public).set_class_name("public-ssh-key");
         }
     }
-    config::machine(m, true).map_err(|(field, why)| {
-        forms::focus(&format!("input.{field}"));
-        why
-    })
 }
 
-fn jumps(form: Form, data: &Value, machine: &Value) -> Form {
-    let choices: Vec<_> = rows(data, "machines")
-        .iter()
-        .filter(|m| m["id"] != machine["id"] && rows(m, "jumps").is_empty())
-        .map(|m| (text(m, "id").to_owned(), text(m, "name").to_owned()))
-        .collect();
-    if choices.is_empty() && rows(machine, "jumps").is_empty() {
-        return form;
-    }
-    let form = form.list(
-        "input.jumps",
-        tr("Jump-Hosts (in Reihenfolge)"),
-        &machine["jumps"],
-    );
-    let ids: HtmlInputElement = form.control("input.jumps");
-    ids.set_id("route-ids");
-    ids.set_type("hidden");
-    let buttons = append(&form.controls, "div", "");
-    buttons.set_class_name("actions");
-    buttons.set_id("route-choices");
-    render_route(&buttons, Rc::new(choices));
-    form
-}
-
-fn render_route(buttons: &Element, choices: Rc<Vec<(String, String)>>) {
-    let ids = element("route-ids").unchecked_into::<HtmlInputElement>();
-    let selected: Vec<_> = ids
-        .value()
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-        .collect();
-    let selected = Rc::new(selected);
-    buttons.set_text_content(None);
-    for id in selected.iter().chain(
-        choices
-            .iter()
-            .map(|(id, _)| id)
-            .filter(|id| !selected.contains(id)),
-    ) {
-        let name = choices.iter().find(|(k, _)| k == id).map_or(id, |(_, n)| n);
-        let index = selected.iter().position(|k| k == id);
-        let caption = match index {
-            Some(i) => format!("{}. {name} ×", i + 1),
-            None => format!("+ {name}"),
+fn show(personal: bool, pool: Option<&str>, members: &[(String, String)], config: &Value) {
+    forms::detail(|| {
+        let (title, mutation, help) = if pool.is_some() {
+            (
+                tr("Pool-Konfiguration"),
+                "savePoolConfiguration",
+                tr(
+                    "Verwende member_ids für vorhandene Maschinen oder machines für eigene SSH-Ziele.",
+                ),
+            )
+        } else {
+            (
+                tr("Maschinen-Konfiguration"),
+                "saveMachineConfiguration",
+                tr(
+                    "Die ID behält den Schlüssel bei. Entfernte Einträge löschen die zugehörigen Schlüssel und lösen die Zuordnung zu Chats.",
+                ),
+            )
         };
-        let (choices, selected, id) = (choices.clone(), selected.clone(), id.clone());
-        Form::button(buttons, &caption, move || {
-            let mut next = selected.as_ref().clone();
-            if let Some(i) = index {
-                next.remove(i);
-            } else {
-                next.push(id.clone());
+        let form = Form::new(
+            title,
+            tr("Speichern"),
+            mutation,
+            json!({"id":pool,"personal":personal,"revision":config["revision"]}),
+        )
+        .note(help);
+        let details = forms::append(&form.controls, "details", "");
+        details.set_class_name("pool-machine-ids");
+        if pool.is_some() {
+            forms::append(&details, "summary", tr("Maschinen-IDs und Hostschlüssel"));
+            forms::append(
+                &details,
+                "p",
+                tr(
+                    "Unter known_hosts stehen OpenSSH-Hostschlüssel oder @cert-authority-Einträge für den Pool.",
+                ),
+            );
+            let list = forms::append(&details, "ul", "");
+            for (name, id) in members {
+                let entry = forms::append(&list, "li", &format!("{name} · "));
+                forms::append(&entry, "code", id);
             }
-            element("route-ids")
-                .unchecked_into::<HtmlInputElement>()
-                .set_value(&next.join(","));
-            render_route(&element("route-choices"), choices.clone());
+        } else {
+            forms::append(
+                &details,
+                "summary",
+                tr("Beispiel mit Jump-Host und Hostschlüsseln"),
+            );
+            forms::append(&details, "pre", EXAMPLE);
+        }
+        let form = form.multiline("yaml", tr("YAML-Konfiguration"), text(config, "yaml"));
+        let source: HtmlTextAreaElement = form.control("yaml");
+        let host = forms::append(&form.controls, "div", "");
+        host.set_class_name("pool-config-editor");
+        host.set_attribute("data-dom-editor", "").unwrap();
+        host.set_attribute("hidden", "").unwrap();
+        let keys = rows(config, "keys");
+        public_keys(&form.controls, keys);
+        let prior: Vec<_> = keys.iter().map(|k| k["id"].clone()).collect();
+        let confirmation = Rc::new(std::cell::RefCell::new(Value::Null));
+        form.execute(move |mut args, _| {
+            let confirmation = confirmation.clone();
+            async move {
+                let pending = confirmation.take();
+                if pending["yaml"] == args["yaml"] {
+                    args["confirmRemoval"] = pending["ids"].clone();
+                }
+                let reply = crate::browser::post(mutation, args.clone()).await?;
+                if let Some(ids) = reply[mutation]["remove"].as_array() {
+                    let names = ids.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", ");
+                    confirmation.replace(json!({"yaml":args["yaml"],"ids":ids}));
+                    return Ok(forms::Submitted::Status(format!("{} {}. {}", tr("Zum Löschen vorgemerkt"), names, tr("Erneut speichern, um diese Maschinen und ihre Schlüssel endgültig zu löschen."))));
+                }
+                Ok(forms::Submitted::Finish(reply))
+            }
+        }, move |response| {
+            let keys = rows(&response[mutation], "keys");
+            if keys.iter().any(|k| !prior.contains(&k["id"])) {
+                let saved = Form::new(
+                    tr("Konfiguration gespeichert"),
+                    tr("Schließen"),
+                    "",
+                    json!({}),
+                );
+                public_keys(&saved.controls, keys);
+                saved.save();
+            }
         });
-    }
+        let display = crate::appearance::current();
+        spawn_local(async move {
+            if editor(&host, &source, display.dark(), tr("YAML-Konfiguration"))
+                .await
+                .is_err()
+                && host.is_connected()
+            {
+                forms::element("feedback").set_text_content(Some(tr(
+                    "Monaco konnte nicht geladen werden. Die YAML-Konfiguration kann als Text bearbeitet werden.",
+                )));
+            }
+        });
+    });
+}
+
+#[wasm_bindgen(inline_js = r#"
+export async function editor(host, source, dark, label) {
+    const { mountPoolEditor } = await import("/pool-editor.js");
+    if (host.isConnected) await mountPoolEditor(host, source, dark, label);
+}
+"#)]
+extern "C" {
+    #[wasm_bindgen(catch)]
+    async fn editor(
+        host: &Element,
+        source: &HtmlTextAreaElement,
+        dark: bool,
+        label: &str,
+    ) -> Result<JsValue, JsValue>;
 }

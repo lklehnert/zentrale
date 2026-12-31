@@ -1,32 +1,22 @@
 pub(super) mod editor;
-mod pool_editor;
 use super::*;
-use actions::inspect;
 use forms::{load, rows, text};
 use wasm_bindgen::{JsCast, prelude::*};
 use web_sys::js_sys;
 
 const PROBE: &str = "testMachine";
 
-pub(super) fn remove(kind: &str, v: &Value) {
+pub(super) fn remove_pool(v: &Value) {
     Form::new(
         tr("Eintrag löschen?"),
         tr("Endgültig löschen"),
         "deleteResource",
-        json!({"kind":kind,"id":v["id"]}),
+        json!({"kind":"pool","id":v["id"]}),
     )
     .note(text(v, "name"))
-    .note(if kind == "pool" {
-        tr("Der Pool wird aus den betroffenen Unterhaltungen entfernt.")
-    } else {
-        tr("Die Maschine wird aus Pools und betroffenen Unterhaltungen entfernt.")
-    })
+    .note(tr("Der Pool wird aus den betroffenen Unterhaltungen entfernt."))
     .note(tr("Laufende betroffene Unterhaltungen werden angehalten. Arbeitsverzeichnisse bleiben erhalten."))
     .save()
-}
-
-pub(super) fn pool(data: &Value, owner: &str, v: &Value) {
-    pool_editor::open(data, owner, v)
 }
 
 pub(super) fn probe_pool(id: &str) {
@@ -111,21 +101,23 @@ extern "C" {
     fn pool_socket(list: &web_sys::Element, id: &str, update: &js_sys::Function);
 }
 
-pub(super) fn probe(id: &str, owner: String) {
-    let id = id.to_owned();
-    load(PROBE, json!({"id":id}), move |data| {
-        result(id, owner, &data["testMachine"])
-    })
+pub(super) fn probe(id: &str) {
+    load(PROBE, json!({"id":id}), |data| result(&data["testMachine"]))
 }
 
-fn result(id: String, owner: String, check: &Value) {
+fn result(check: &Value) {
     if let Some(host) = check["missingHostKey"].as_str() {
-        keys::trust(!owner.is_empty(), Some(host)).show(move |_| probe(&id, owner.clone()));
-        return;
-    }
-    let k = &check["hostKey"];
-    if !text(k, "publicKey").is_empty() && text(k, "ownerId") == owner {
-        confirm_host(k, move |_| probe(&id, owner.clone()));
+        Form::new(
+            tr("SSH-Hostschlüssel fehlt"),
+            tr("Schließen"),
+            "",
+            json!({}),
+        )
+        .note(host)
+        .note(tr(
+            "Trage den geprüften Hostschlüssel unter known_hosts in der Maschinen-YAML ein.",
+        ))
+        .save();
         return;
     }
     let sandbox = &check["sandbox"];
@@ -151,37 +143,4 @@ fn result(id: String, owner: String, check: &Value) {
         .note(text(sandbox, "level"))
         .note(text(sandbox, "error"))
         .save()
-}
-
-pub(super) fn confirm_host(k: &Value, retry: impl Fn(Value) + 'static) {
-    let (title, mutation, args) = if !text(k, "repositorySourceId").is_empty() {
-        (
-            tr("Git-Host-Schlüssel prüfen"),
-            "trustRepositoryHostKey",
-            json!({"sourceId":k["repositorySourceId"],"host":k["host"],"publicKey":k["publicKey"],"previousFingerprint":text(k,"previousFingerprint")}),
-        )
-    } else {
-        (
-            tr("Host-Schlüssel prüfen"),
-            keys::TRUST,
-            json!({"publicKey":k["publicKey"],"trust":"trust","personal":!text(k,"ownerId").is_empty()}),
-        )
-    };
-    let mut form = Form::new(
-        title,
-        tr("Schlüssel vertrauen und erneut verbinden"),
-        mutation,
-        args,
-    )
-    .note(text(k, "host"));
-    let previous = text(k, "previousFingerprint");
-    if !previous.is_empty() {
-        form = form.note(tr("Bisheriger Fingerabdruck")).note(previous);
-    }
-    form.note(tr(
-        "Vergleiche den neuen Fingerabdruck mit einer vertrauenswürdigen Quelle.",
-    ))
-    .note(text(k, "fingerprint"))
-    .note(text(k, "publicKey"))
-    .show(retry);
 }

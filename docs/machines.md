@@ -2,139 +2,110 @@
 
 [← Documentation](README.md)
 
-## Start with SSH
+## Set up a machine
 
-Add a host, SSH user, and key under Machines. Jump hosts can reference configured
-machines. **Check connection** tests authentication and reports the detected
-sandbox. Unknown host keys require an explicit trust decision.
+Open **Settings → Personal → Machines** for your own targets. Administrators
+can switch to **Administration** to manage shared targets. Each scope has
+one YAML document for all standalone machines and jump hosts. Each pool
+has its own document under **Pools**. The editor preserves YAML comments
+and rejects stale revisions.
 
-Managed projects get a stable `project-<project-id>` directory below
-`workspace_root`, which defaults to `~/.local/share/zentrale/projects` in the SSH
-user's home. Renaming a project does not move its files. Explicit project paths
-are also supported. Standalone machines have independent workspaces; switching
-machines does not copy files.
+1. Open the machine YAML editor. Replace the sample hostnames and users below.
+   Replace each placeholder with a verified host public key from the server
+   operator. You can omit `known_hosts` while preparing a new entry. Connections
+   require a trusted host key or certificate authority.
+2. Save the document. Copy **one** public login key per machine into that
+   account's `~/.ssh/authorized_keys`. Use the hybrid ML-DSA-44 + Ed25519
+   key where supported or the compatible ECDSA key. Private keys are stored
+   encrypted on the server. Keep private keys out of the YAML.
+3. Use **Check connection** on the machine row. Check the gateway separately
+   if a route fails. The connection check runs a short SSH command and
+   checks the worker on execution hosts.
 
-## Jump hosts and key names
+```yaml
+machines:
+  - id: gateway
+    name: Bastion
+    host: gateway.example.org
+    port: 2222
+    user: jump
+    jump_host_only: true
+    known_hosts: |
+      [gateway.example.org]:2222 ssh-ed25519 REPLACE_WITH_VERIFIED_KEY
+  - id: worker
+    host: worker.internal
+    user: developer
+    jumps: [gateway]
+    known_hosts: |
+      worker.internal ssh-ed25519 REPLACE_WITH_VERIFIED_KEY
+```
 
-Enable **Use as jump host only** in a standalone machine's setup when it is an
-SSH gateway. Its connection check verifies authentication and host-key trust
-without running commands or installing a daemon. It needs no Python, VM runtime,
-or project workspace. Select it in a destination machine's ordered **Jump hosts**
-list. The destination remains the machine that executes work.
+The default port is 22 and the default name is the ID. List jumps in
+connection order, e.g. `jumps: [edge, bastion]`. Each hop must be a direct
+machine in the same scope and uses its own login and host keys. Set
+`jump_host_only: true` to exclude a gateway from execution targets and pools.
+Execution targets use the [MicroVM worker](vm-hosts.md).
 
-Jump-only machines are excluded from project targets and agent machine catalogs.
-Direct command execution, terminals and editor tunnels to them are rejected by
-the backend, including retained connections. Reassign projects and finish active
-jobs, editors and terminals before converting a working machine to this role.
-Pool members reference standalone gateways through `jumps`.
+## Set up a pool
 
-Unnamed SSH keys use two words and two digits derived from their public
-fingerprint, matching `add-private-ssh-key`. Under **Keys → Own keys → Actions →
-Rename**, you can set your own name.
-The name appears in machine and repository key selectors and pool access details.
-Renaming preserves the public/private key, its identifier and all existing uses.
+A pool gets its own two login keys. Install one on every member, even if
+you already use a member as a standalone machine. A connection through
+a gateway still uses the gateway's own login. The pool check displays
+each member's result as it arrives.
 
-## Import a pool
-
-A project selects exactly one standalone machine or one pool. Pools group
-machines that share persistent project storage. Each actual host has its own
-project VM; selecting a pool does not pin all conversations to one member. Open
-**Machines → Pools → Import / update YAML**:
+Reference existing machines with `member_ids`. Without a pool policy
+each member uses its own host trust. A pool-level `known_hosts` block takes
+precedence over the separate machine documents.
 
 ```yaml
 id: training
-name: Training pool
-max_machines: 2
-shared_home: true
-workspace_root: "~/.local/share/zentrale/projects"
-single_user: true
-sandbox: auto
-machines:
-  - id: worker-a
-    name: Worker A
-    host: worker-a.example.org
-    user: developer
-  - id: worker-b
-    name: Worker B
-    host: worker-b.example.org
-    user: developer
+name: Training
+member_ids: [worker]
+known_hosts: |
+  @cert-authority *.internal ssh-ed25519 REPLACE_WITH_VERIFIED_CA_KEY
 ```
 
-YAML accepts one document and rejects unknown fields. Zentrale generates one
-dedicated SSH identity for a new pool; key IDs cannot be supplied. Copy its public
-key from the pool card into the members' `authorized_keys`. Updating the same
-pool keeps its identity.
-
-Zentrale starts pool jobs and their child processes with a Linux nice value
-of at least +10. An inherited value above +10 is preserved. Standalone
-machines keep their usual scheduling priority, even when the same host also
-belongs to a pool. Changes take effect when new processes start.
-
-For integrated MicroVMs, set `vm_cpu_minutes` next to `max_machines` if the
-site specifies a per-process CPU time budget. For example, `vm_cpu_minutes: 1440`
-means 1,440 CPU minutes per QEMU process. Eight busy vCPUs can consume this in
-roughly three hours. Idle time contributes only the CPU time actually used.
-Omitting the field or setting it to `0` leaves only the host's inherited
-`RLIMIT_CPU` in effect. Zentrale uses the smallest applicable limit. Check with
-the site administrator for limits enforced by a separate monitoring service.
-
-The supervisor reserves time for shutdown and stops the guest before it
-reaches the budget. The project disk is retained, but unsaved work can be
-lost. Save checkpoints during long jobs. A CPU stop is reported to the caller
-and does not trigger an automatic retry. The stopped session remains blocked
-until cleanup. Existing guests keep their original settings until they stop.
-
-New machine and pool keys use the hybrid SSH signature algorithm
-`ssh-mldsa44-ed25519` (ML-DSA-44 + Ed25519). The SSH server on each target and
-jump host that uses one of these keys needs OpenSSH 10.6 or another implementation
-that accepts this algorithm. For direct Git over SSH, the workspace's SSH client
-must also understand the key format. The SSH clients negotiate the session's
-key exchange separately.
-
-The **Keys** page can issue an ECDSA compatibility key for an older SSH server.
-GitHub and GitLab bindings use ECDSA deploy keys for provider compatibility.
-On startup, Zentrale rotates legacy machine and pool keys in the background.
-It adds the hybrid key alongside the legacy entry in `~/.ssh/authorized_keys`,
-preserving the entry's restrictions. After a fresh login with the hybrid key
-on every target that uses the identity, it switches the stored key under the
-same ID and removes the old entries. An interrupted rotation resumes on the
-next startup. Unreachable or incompatible targets keep their previous login.
-This requires a writable, user-owned `~/.ssh/authorized_keys` file and Python 3
-on each target. Keys for jump-only hosts, repositories, and unassigned keys
-require rotation at their authorization source. Explicit ECDSA compatibility
-keys are kept.
-
-**Check connection** on a pool tests a fresh random sample: 10% of its members,
-rounded up, with a minimum of 3 and a maximum of 8. Pools with fewer than 3 members
-are checked in full. Each selected member gets its own SSH and sandbox result.
-Retrying a failed member or confirming its host key checks that same machine;
-checking the whole pool draws a new sample.
-
-The workspace root must identify the same shared filesystem on every member.
-Zentrale checks a project marker on failover and rejects a missing share rather
-than creating an empty replacement. Pool limits count concurrent host use across
-agents and background jobs. `single_user` checks for other logged-in users before
-and during execution. Verified SSH sessions that only carry transport do not
-count as occupancy. It takes two consecutive occupancy checks to interrupt a
-running job. If a pool search reaches its timeout, the next attempt can resume
-with the first unchecked member.
-
-## Host keys and certificate authorities
-
-The optional `known_hosts` block accepts verified OpenSSH records, including
-multiple keys, host patterns, hashed names, `@cert-authority`, and `@revoked`:
+Alternatively, declare members inline with `machines`. The following pool
+trusts a CA for one domain and pins an individual host outside that domain.
+Inline members can reference jump hosts from the machine document.
 
 ```yaml
+id: build
+name: Build workers
 known_hosts: |
-  # Paste verified OpenSSH host-key or CA records here.
+  @cert-authority *.internal ssh-ed25519 REPLACE_WITH_VERIFIED_CA_KEY
+machines:
+  - id: first
+    host: build.internal
+    user: runner
+    jumps: [gateway]
+  - id: second
+    host: build.example.org
+    user: runner
+    known_hosts: |
+      build.example.org ssh-ed25519 REPLACE_WITH_VERIFIED_KEY
 ```
 
-This block governs the pool's connections; global trust does not override it.
-Certificate checks include hostname, signature, validity, and revocation. Without
-the block, use the normal explicit host-key trust flow.
+Each document accepts up to 128 entries and 96 KiB of YAML. Use OpenSSH
+`known_hosts` records with the actual hostname, or `[host]:port` for a
+nonstandard port. You can include multiple keys, `@cert-authority` and
+`@revoked` records. Zentrale enables strict host key checking for each hop.
 
-The [FAU CIP example](../fau-cip-pool.yaml) includes its CA. Adapt the SSH user and
-user-specific storage path before importing it elsewhere.
+## Edit or remove targets
+
+Keep IDs stable. Renaming a display name preserves both keys. When you
+open an existing configuration, Zentrale reuses the previous login where
+available and creates the missing key variant. An existing pool that used
+individual logins can still try those logins for its original members.
+Removing a member ends that fallback for it.
+
+Saving a machine document replaces the list in that scope. If IDs disappear,
+review the list of affected machines and save again to confirm. Removal
+deletes the managed keys and detaches affected chats. Remote files and
+`authorized_keys` entries remain on the host. Remove obsolete entries there.
+Adding a deleted ID again creates new keys. Remove references in pools and
+jump routes before deleting a machine. Reassign chats before changing an
+endpoint they use.
 
 ## Storage and quota
 

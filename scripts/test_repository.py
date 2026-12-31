@@ -432,6 +432,14 @@ machines:
             self.assertTrue(self.api("testPool", id="inline")["testPool"]["machines"][0]["worker"])
             self.assertEqual(self.api("poolConfiguration", id="inline")["poolConfiguration"]["yaml"], inline)
             self.api("deleteResource", kind="pool", id="inline")
+            # Opening the YAML editor adopts an already authorized login.
+            migrated = self.api("machineConfiguration", personal=True)["machineConfiguration"]
+            self.assertIn(line.split()[1], migrated["yaml"])
+            self.assertNotIn("keyId", migrated["yaml"])
+            clients = {entry["id"]: entry["sshKeys"] for entry in migrated["keys"]}
+            self.assertEqual(clients["worker"]["postQuantum"], key["publicKey"])
+            self.assertEqual(clients["gateway"]["postQuantum"], gateway["publicKey"])
+            self.assertTrue(self.api("testMachine", id="worker")["testMachine"]["connected"])
             if os.environ.get("ZENTRALE_TEST_BROWSER"):
                 pool_members(["worker", "spare"])
                 (root/"slow-pool").touch()
@@ -618,6 +626,81 @@ machines:
             self.assertEqual([t["function"]["name"] for t in model.requests[-1]["tools"]],
                              ["deliver_file", "web_search", "web_fetch"])
             self.assertEqual(workspaces(), [])
+            empty = self.api("machineConfiguration", personal=True)["machineConfiguration"]
+            yaml = f"""# Test both kinds of login
+machines:
+  - id: worker
+    user: {user}
+    host: {HOST}
+    port: {endpoint}
+    properties: [GPU]
+    jumps: [jump]
+    known_hosts: |
+      {line}
+  - id: jump
+    user: {user}
+    host: {HOST}
+    port: {endpoint}
+    jump_host_only: true
+    known_hosts: |
+      {line}
+"""
+            def save(doc, revision, **options):
+                return self.api("saveMachineConfiguration", personal=True,
+                                yaml=doc, revision=revision, **options)["saveMachineConfiguration"]
+            config = save(yaml, empty["revision"])
+            self.assertNotIn("PRIVATE KEY", json.dumps(config))
+            pair = {entry["id"]: entry["sshKeys"] for entry in config["keys"]}
+            self.assertTrue(pair["worker"]["postQuantum"].startswith("ssh-mldsa44-ed25519 "))
+            self.assertTrue(pair["worker"]["compatible"].startswith("ecdsa-sha2-nistp521 "))
+            self.assertNotEqual(pair["worker"], pair["jump"])
+            for bad in [yaml.replace("[jump]", "[missing]"), yaml.replace("id: jump", "id: worker"),
+                        yaml.replace("port:", "key_id:"), yaml.replace(line, "broken"),
+                        yaml.replace("true", '"true"')]:
+                with self.assertRaises(ValueError):
+                    save(bad, config["revision"])
+            with self.assertRaises(ValueError):
+                save("machines: []", empty["revision"])
+            kept = self.api("machineConfiguration", personal=True)["machineConfiguration"]
+            self.assertEqual(kept["yaml"], yaml)
+            self.assertEqual({e["id"]: e["sshKeys"] for e in kept["keys"]}, pair)
+            self.assertEqual(self.api("machineConfiguration", personal=False)["machineConfiguration"]["keys"], [])
+            jump = 'restrict,port-forwarding,command="/bin/false" ' + pair["jump"]["postQuantum"] + "\n"
+            for variant in ["compatible", "postQuantum"]:
+                (root/"keys").write_text(jump + f'restrict,command="{worker}" ' + pair["worker"][variant] + "\n")
+                self.assertTrue(self.api("testMachine", id="worker")["testMachine"]["connected"])
+            # The recreated worker can log in, but cannot take over the old disk.
+            with self.assertRaises(ValueError):
+                self.api("workspaceUsage", id=tracked["id"])
+            pool_doc = "id: shared\nname: Shared\nmember_ids: [worker]\nknown_hosts: |\n  " + line + "\n"
+            with self.assertRaises(ValueError):
+                self.api("savePoolConfiguration", personal=False, yaml=pool_doc)
+            saved = self.api("savePoolConfiguration", personal=True, yaml=pool_doc)["savePoolConfiguration"]
+            pool_pair = saved["keys"][0]["sshKeys"]
+            self.assertNotEqual(pool_pair, pair["worker"])
+            self.assertFalse(self.api("testPool", id="shared")["testPool"]["machines"][0]["connected"])
+            (root/"keys").write_text(jump + f'restrict,command="{worker}" ' + pool_pair["compatible"] + "\n")
+            self.assertTrue(self.api("testPool", id="shared")["testPool"]["machines"][0]["worker"])
+            for target in ["pool:shared", "machine:worker"]:
+                self.api("setConversationTarget", id=plain, target=target)
+                with self.assertRaises(ValueError):
+                    save(yaml.replace(f"port: {endpoint}", f"port: {spare}", 1), config["revision"])
+            self.api("setConversationTarget", id=plain, target="")
+            with self.assertRaises(ValueError):
+                save("machines: []", config["revision"])
+            inline = (f"id: shared\nname: Shared\nknown_hosts: |\n  @cert-authority *.test "
+                      + (root / "host.pub").read_text().strip() + "\n" + yaml[yaml.index("machines:"):yaml.index("  - id: jump")])
+            updated = self.api("savePoolConfiguration", personal=True, id="shared",
+                               yaml=inline, revision=saved["revision"])["savePoolConfiguration"]
+            self.assertEqual(updated["keys"][0]["sshKeys"], pool_pair)
+            self.assertTrue(self.api("testPool", id="shared")["testPool"]["machines"][0]["worker"])
+            self.api("deleteResource", kind="pool", id="shared")
+            pending = save("machines: []", config["revision"])
+            self.assertEqual(pending["remove"], ["jump", "worker"])
+            self.assertEqual(self.api("machineConfiguration", personal=True)["machineConfiguration"]["yaml"], yaml)
+            cleared = save("machines: []", config["revision"], confirmRemoval=pending["remove"])
+            self.assertEqual(cleared["keys"], [])
+            self.assertNotEqual(save(yaml, cleared["revision"])["keys"], config["keys"])
 
 
 if __name__ == "__main__":

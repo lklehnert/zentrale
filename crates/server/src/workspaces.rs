@@ -95,12 +95,59 @@ pub async fn sizes(app: &App, headers: &HeaderMap, args: &Value) -> Result<Value
     Ok(json!({"workspaceSizes":measurements}))
 }
 
+// A retained disk must never pick up the credentials of a recreated target.
+// Resolve current host trust and jump routes only for the original login,
+// owner and endpoint. A migrated named pool can lose its own login on
+// deletion while the member login it previously used is still valid.
+fn storage_machine(db: &Connection, saved: &Value) -> Result<workspace::Machine> {
+    let id = text(saved, "id");
+    let pool = [text(saved, "poolId"), text(saved, "legacyPoolId")]
+        .into_iter()
+        .find(|key| !key.is_empty());
+    let (kind, target) = pool.map_or(("machine", id), |key| ("pool", key));
+    let matching = |machine: &&Value| {
+        machine["id"] == saved["id"]
+            && text(machine, "ownerId") == text(saved, "ownerId")
+            && machine["host"] == saved["host"]
+            && machine["user"] == saved["user"]
+            && machine["port"].as_u64().unwrap_or(22) == saved["port"].as_u64().unwrap_or(22)
+    };
+    let same_login = |current: &Value, keys: &Value, key: &Value| {
+        if keys.is_object() {
+            current["sshKeys"] == *keys
+        } else {
+            key.is_u64() && current["keyId"] == *key
+        }
+    };
+    if let Ok(peers) = targets::members(db, kind, target)
+        && let Some(peer) = peers.iter().find(matching)
+        && same_login(peer, &saved["sshKeys"], &saved["keyId"])
+    {
+        return workspace::Machine::load(db, peer);
+    }
+    if !saved["sshKeys"].is_object() {
+        return workspace::Machine::load(db, saved);
+    }
+    if pool.is_some()
+        && !db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM targets WHERE kind='pool' AND id=?)",
+            [target],
+            |row| row.get::<_, bool>(0),
+        )?
+        && let Some(peer) = targets::members(db, "machine", id)?.iter().find(matching)
+        && same_login(peer, &saved["fallbackKeys"], &saved["fallbackKeyId"])
+    {
+        return workspace::Machine::load(db, peer);
+    }
+    Err("Die ursprüngliche SSH-Verbindung zum Arbeitsverzeichnis ist nicht verfügbar.".into())
+}
+
 async fn measure(app: &App, config: &Value, scope: &str) -> Result<Value> {
     const LIMIT: usize = 8 * 1024;
     if config["local"] == true {
         return workspace::Local::storage_request("sizes", scope, LIMIT).await;
     }
-    let machine = workspace::Machine::load(&app.store()?.db, config)?;
+    let machine = storage_machine(&app.store()?.db, config)?;
     machine.storage_request(app, "sizes", scope, LIMIT).await
 }
 
@@ -135,7 +182,7 @@ async fn remote(app: &App, row: &Value, clear: bool) -> Result<Value> {
     if row["machine"]["local"] == true {
         return workspace::Local::storage(text(row, "chat"), clear).await;
     }
-    let machine = workspace::Machine::load(&app.store()?.db, &row["machine"])?;
+    let machine = storage_machine(&app.store()?.db, &row["machine"])?;
     machine.storage(app, text(row, "chat"), clear).await
 }
 

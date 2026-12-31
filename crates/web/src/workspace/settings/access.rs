@@ -5,24 +5,14 @@ use gpui_kit::component::button::Button;
 pub(in crate::workspace) enum Section {
     Machines,
     Pools,
-    Keys,
-    Hosts,
 }
-
-pub(super) const SECTIONS: [Section; 4] = [
-    Section::Machines,
-    Section::Pools,
-    Section::Keys,
-    Section::Hosts,
-];
+pub(super) const SECTIONS: [Section; 2] = [Section::Machines, Section::Pools];
 
 impl Section {
     pub(super) fn slug(self) -> &'static str {
         match self {
             Self::Machines => "hosts",
             Self::Pools => "pools",
-            Self::Keys => "ssh-keys",
-            Self::Hosts => "trusted-hosts",
         }
     }
 
@@ -30,26 +20,20 @@ impl Section {
         tr(match self {
             Self::Machines => "Maschinen",
             Self::Pools => "Pools",
-            Self::Keys => "SSH-Schlüssel",
-            Self::Hosts => "Vertrauenswürdige Hosts",
         })
     }
 
-    fn add(self) -> &'static str {
+    fn action(self) -> &'static str {
         tr(match self {
-            Self::Machines => "Maschine hinzufügen",
-            Self::Pools => "Pool hinzufügen",
-            Self::Keys => "SSH-Schlüssel erzeugen",
-            Self::Hosts => "Host-Schlüssel hinzufügen",
+            Self::Machines => "Maschinen-YAML bearbeiten",
+            Self::Pools => "Pool-YAML hinzufügen",
         })
     }
 
-    fn glyph(self) -> Glyph {
+    pub(super) fn glyph(self) -> Glyph {
         match self {
             Self::Machines => Glyph::Server,
             Self::Pools => Glyph::Layers,
-            Self::Keys => Glyph::Key,
-            Self::Hosts => Glyph::ShieldAlert,
         }
     }
 }
@@ -58,29 +42,6 @@ pub(in crate::workspace) struct Page {
     personal: bool,
     data: Option<Rc<Value>>,
     error: Option<String>,
-}
-
-pub(super) fn tabs(
-    route: SettingsRoute,
-    active: usize,
-    compact: bool,
-    cx: &mut Context<Workspace>,
-) -> gpui_kit::Div {
-    setting_tabs(SECTIONS.into_iter().enumerate().map(|(index, section)| {
-        let label = if compact && section == Section::Hosts {
-            tr("Host-Schlüssel")
-        } else {
-            section.label()
-        };
-        setting_tab(
-            index,
-            label,
-            (!compact).then_some(section.glyph()),
-            active == index,
-            cx,
-            move |_| route.select(Area::Machines, index).navigate(),
-        )
-    }))
 }
 
 impl Workspace {
@@ -134,12 +95,6 @@ impl Workspace {
     ) -> gpui_kit::Div {
         let page = self.settings_access.as_ref().unwrap();
         let personal = page.personal;
-        let owner = if personal {
-            text(&self.account, "id")
-        } else {
-            ""
-        }
-        .to_owned();
         let mut content = div().w_full().flex().flex_col().gap_2();
         if let Some(error) = &page.error {
             content = content
@@ -152,46 +107,26 @@ impl Workspace {
                 ));
         }
         if let Some(data) = &page.data {
-            let (action_data, action_owner) = (data.clone(), owner.clone());
+            let action_data = data.clone();
             content = content.child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(
-                        button(tr("+ Hinzufügen"), true, cx, move |_| {
-                            forms::settings(|| match section {
-                                Section::Machines => machines::editor::machine(
-                                    &action_data,
-                                    &action_owner,
-                                    json!({}),
-                                ),
-                                Section::Pools => {
-                                    machines::pool(&action_data, &action_owner, &Value::Null)
-                                }
-                                Section::Keys => keys::generate(personal, false),
-                                Section::Hosts => keys::edit("trust", personal, &Value::Null),
-                            })
+                div().flex().flex_wrap().gap_2().child(
+                    button(section.action(), true, cx, move |_| {
+                        forms::settings(|| match section {
+                            Section::Machines => machines::editor::machines(personal),
+                            Section::Pools => machines::editor::pool(&action_data, personal, ""),
                         })
-                        .small()
-                        .h(px(crate::appearance::CONTROL_HEIGHT))
-                        .accessibility_label(section.add())
-                        .tooltip(section.add()),
-                    )
-                    .when(section == Section::Keys, |bar| {
-                        bar.child(button(
-                            tr("ECDSA für ältere Server"),
-                            false,
-                            cx,
-                            move |_| forms::settings(|| keys::generate(personal, true)),
-                        ))
-                    }),
+                    })
+                    .small()
+                    .h(px(crate::appearance::CONTROL_HEIGHT)),
+                ),
             );
-            let rows = match section {
-                Section::Machines => rows(data, "machines").to_vec(),
-                Section::Pools => rows(data, "pools").to_vec(),
-                Section::Keys | Section::Hosts => keys::describe(data, section == Section::Hosts),
-            };
+            let rows = rows(
+                data,
+                match section {
+                    Section::Machines => "machines",
+                    Section::Pools => "pools",
+                },
+            );
             if rows.is_empty() {
                 content = content.child(
                     div()
@@ -201,11 +136,7 @@ impl Workspace {
                 );
             }
             for entry in rows {
-                content = content.child(if matches!(section, Section::Machines | Section::Pools) {
-                    machine_row(section, data, &owner, entry)
-                } else {
-                    key_row(entry, personal)
-                });
+                content = content.child(machine_row(section, data, personal, entry));
             }
         } else if page.error.is_none() {
             content = content.child(
@@ -251,11 +182,11 @@ fn icon_command(id: String, label: &'static str, glyph: Glyph, run: impl Fn() + 
     row_button(id, label, glyph).on_click(move |_, _, _| forms::settings(&run))
 }
 
-fn machine_row(section: Section, data: &Rc<Value>, owner: &str, item: Value) -> gpui_kit::Div {
+fn machine_row(section: Section, data: &Rc<Value>, personal: bool, item: &Value) -> gpui_kit::Div {
     let pool = section == Section::Pools;
-    let id = text(&item, "id");
+    let id = text(item, "id");
     let mut details = if pool {
-        rows(&item, "memberIds")
+        rows(item, "memberIds")
             .iter()
             .filter_map(|member| {
                 rows(data, "machines")
@@ -268,91 +199,52 @@ fn machine_row(section: Section, data: &Rc<Value>, owner: &str, item: Value) -> 
         let port = item["port"].as_u64().unwrap_or(22);
         vec![format!(
             "{}@{}:{port}",
-            text(&item, "user"),
-            text(&item, "host")
+            text(item, "user"),
+            text(item, "host")
         )]
     };
     if item["jumpHostOnly"] == true {
         details.push(tr("Jump-Host").into());
     }
-    if let Some(key) = rows(data, "sshKeys")
-        .iter()
-        .find(|key| key["id"] == item["keyId"])
-        && !text(key, "name").is_empty()
-    {
-        details.push(text(key, "name").into());
-    }
-    if rows(&item, "properties").iter().any(|property| {
+    if rows(item, "properties").iter().any(|property| {
         property
             .as_str()
             .is_some_and(|s| s.eq_ignore_ascii_case("gpu"))
     }) {
         details.push("GPU".into());
     }
-    let (edit, data, actor) = (item.clone(), data.clone(), owner.to_owned());
-    let (target, scope) = (id.to_owned(), owner.to_owned());
-    let remove = item.clone();
-    row(
-        text(&item, "name"),
-        details.join(", "),
-        settings_row_actions()
-            .child(icon_command(
-                format!("edit-{id}"),
-                tr("Bearbeiten"),
-                Glyph::Pencil,
-                move || {
-                    if pool {
-                        machines::pool(&data, &actor, &edit)
-                    } else {
-                        machines::editor::machine(&data, &actor, edit.clone())
-                    }
-                },
-            ))
-            .child(icon_command(
-                format!("test-{id}"),
-                tr("Verbindung testen"),
-                Glyph::Activity,
-                move || {
-                    if pool {
-                        machines::probe_pool(&target)
-                    } else {
-                        machines::probe(&target, scope.clone())
-                    }
-                },
-            ))
-            .child(icon_command(
-                format!("remove-{id}"),
-                tr("Löschen"),
-                Glyph::Trash,
-                move || machines::remove(if pool { "pool" } else { "machine" }, &remove),
-            )),
-    )
-}
-
-fn key_row(key: Value, personal: bool) -> gpui_kit::Div {
-    let id = key["id"].to_string();
-    let mut detail: Vec<_> = rows(&key, "badges")
-        .iter()
-        .filter_map(Value::as_str)
-        .collect();
-    detail.extend(
-        [text(&key, "usage"), text(&key, "fingerprint")]
-            .into_iter()
-            .filter(|s| !s.is_empty()),
-    );
-    let public = text(&key, "publicKey").to_owned();
-    let details = key.clone();
-    let copy = row_button(format!("copy-key-{id}"), tr("Kopieren"), Glyph::Copy).on_click(
-        move |_, _, cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(public.clone())),
-    );
-    row(
-        text(&key, "name"),
-        detail.join(", "),
-        settings_row_actions().child(copy).child(icon_command(
-            format!("details-key-{id}"),
-            tr("Details"),
-            Glyph::Eye,
-            move || keys::public(&details, personal).save(),
-        )),
-    )
+    let mut actions = settings_row_actions();
+    if pool {
+        let data = data.clone();
+        let edit = id.to_owned();
+        actions = actions.child(icon_command(
+            format!("edit-{id}"),
+            tr("Pool-YAML bearbeiten"),
+            Glyph::Pencil,
+            move || machines::editor::pool(&data, personal, &edit),
+        ));
+    }
+    let target = id.to_owned();
+    actions = actions.child(icon_command(
+        format!("test-{id}"),
+        tr("Verbindung testen"),
+        Glyph::Activity,
+        move || {
+            if pool {
+                machines::probe_pool(&target)
+            } else {
+                machines::probe(&target)
+            }
+        },
+    ));
+    if pool {
+        let remove = item.clone();
+        actions = actions.child(icon_command(
+            format!("remove-{id}"),
+            tr("Löschen"),
+            Glyph::Trash,
+            move || machines::remove_pool(&remove),
+        ));
+    }
+    row(text(item, "name"), details.join(", "), actions)
 }

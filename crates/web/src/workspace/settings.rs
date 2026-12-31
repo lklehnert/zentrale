@@ -11,12 +11,7 @@ use super::*;
 use forms::{load, rows, text};
 use gpui_kit::{
     FontWeight,
-    component::{
-        button::{Button, ButtonGroup},
-        label::Label,
-        switch::Switch,
-        toolbar::Toolbar,
-    },
+    component::{button::ButtonGroup, label::Label, switch::Switch},
 };
 pub(super) use vpn::vpn;
 
@@ -42,20 +37,20 @@ enum Area {
 }
 
 const PERSONAL: &[Area] = &[
-    Area::Models,
     Area::Display,
+    Area::Usage,
+    Area::Models,
+    Area::Conversations,
     Area::Machines,
     Area::Connections,
-    Area::Conversations,
-    Area::Usage,
 ];
 const ADMIN: &[Area] = &[
-    Area::Models,
-    Area::Machines,
-    Area::Connections,
-    Area::Conversations,
     Area::Accounts,
     Area::Usage,
+    Area::Models,
+    Area::Conversations,
+    Area::Machines,
+    Area::Connections,
 ];
 
 impl Area {
@@ -82,18 +77,6 @@ impl Area {
             Self::Usage => "Verbrauch",
         })
     }
-
-    fn glyph(self) -> Glyph {
-        match self {
-            Self::Display => Glyph::Settings,
-            Self::Models => Glyph::Layers,
-            Self::Machines => Glyph::Server,
-            Self::Connections => Glyph::Link,
-            Self::Conversations => Glyph::MessageSquare,
-            Self::Accounts => Glyph::User,
-            Self::Usage => Glyph::ChartColumn,
-        }
-    }
 }
 
 type SettingLink = (&'static str, &'static str, Glyph, fn(&mut Workspace));
@@ -110,7 +93,7 @@ impl SettingsRoute {
     }
 
     fn selected(self) -> (Area, usize) {
-        self.page.unwrap_or((Area::Models, 0))
+        self.page.unwrap_or((self.areas()[0], 0))
     }
 
     fn select(self, area: Area, tab: usize) -> Self {
@@ -203,37 +186,94 @@ fn segment<const N: usize>(
         }))
 }
 
-fn setting_tabs(children: impl IntoIterator<Item = Button>) -> gpui_kit::Div {
-    div()
-        .flex()
-        .flex_shrink_0()
-        .flex_wrap()
-        .gap_2()
-        .pb_2()
-        .border_b_1()
-        .border_color(color(LINE))
-        .children(children)
+struct Item {
+    route: SettingsRoute,
+    title: &'static str,
+    group: &'static str,
+    glyph: Glyph,
+    description: &'static str,
 }
 
-fn setting_tab(
-    index: usize,
-    name: &'static str,
-    glyph: Option<Glyph>,
-    active: bool,
-    cx: &mut Context<Workspace>,
-    select: impl Fn(&mut Workspace) + 'static,
-) -> Button {
-    control(("settings-tab", index), cx, select)
-        .ghost()
-        .selected(active)
-        .when(active, |button| {
-            button.bg(color(TINT)).text_color(color(ACCENT))
+impl SettingsRoute {
+    fn scope(self) -> &'static str {
+        tr(if self.global {
+            "Administration"
+        } else {
+            "Persönlich"
         })
-        .compact()
-        .min_h(px(crate::appearance::CONTROL_HEIGHT))
-        .accessibility_label(name)
-        .when_some(glyph, |button, glyph| button.child(icon(glyph, 15., MUTED)))
-        .child(name)
+    }
+
+    fn items(self) -> Vec<Item> {
+        let mut items = Vec::new();
+        for &area in self.areas() {
+            let group = match area {
+                Area::Usage | Area::Display | Area::Accounts => tr("Allgemein"),
+                Area::Models => tr("Modelle und Anbieter"),
+                Area::Machines => tr("Rechenumgebungen"),
+                _ => area.title(),
+            };
+            let mut add = |tab, title, glyph, slug| {
+                let description = tr(match slug {
+                    "appearance" => "Passe die Oberfläche und die Anzeige im Chat an.",
+                    "providers" if self.global => "Verwalte die Modellanbieter für alle Konten.",
+                    "providers" => "Verbinde eigene Modellanbieter für deine Chats.",
+                    "defaults" => "Wähle die Modelle, mit denen neue Chats starten.",
+                    "releases" => "Lege fest, welche Modelle die Konten verwenden dürfen.",
+                    "search" => "Lege den Suchanbieter für die Websuche in Chats fest.",
+                    "humanizer" => "Wähle Modelle für die Prüfung und Überarbeitung von Texten.",
+                    "hosts" => {
+                        "Bearbeite Maschinen, Jump-Hosts und Hostschlüssel in einer gemeinsamen YAML-Datei."
+                    }
+                    "pools" => {
+                        "Jeder Pool hat eine eigene YAML-Datei und eigene SSH-Schlüssel für seine Mitglieder."
+                    }
+                    "git" if self.global => "Verwalte die Git-Anbieter für alle Konten.",
+                    "git" => "Verbinde deine Konten für den Zugriff auf Git-Repositories.",
+                    "git-identity" => {
+                        "Dieser Name und diese E-Mail-Adresse erscheinen in deinen Commits."
+                    }
+                    "domainshares" => "Verwalte den Zugriff auf Dateien im Netzwerk.",
+                    "vpn" => "Konfiguriere den VPN-Zugang für Chats.",
+                    "memory" => "Sieh nach, was sich Zentrale für künftige Chats merken darf.",
+                    "workspaces" => {
+                        "Prüfe den Speicherplatz der Arbeitsverzeichnisse deiner Chats."
+                    }
+                    "retention" => "Lege die Aufbewahrungsdauer für reguläre Chats fest.",
+                    "private" => "Lege die verfügbaren Modelle für private Chats fest.",
+                    "instructions" => "Ergänze die Anweisungen für alle regulären Chats.",
+                    "python" => "Lege die vorinstallierten Pakete für neue MicroVMs fest.",
+                    "accounts" => "Verwalte Konten, Rollen, Monatslimits und Maschinenfreigaben.",
+                    "report" => "Vergleiche Anfragen, Tokens und Kosten im gewählten Zeitraum.",
+                    _ => "",
+                });
+                items.push(Item {
+                    route: self.select(area, tab),
+                    title,
+                    group,
+                    glyph,
+                    description,
+                });
+            };
+            match area {
+                Area::Display => add(0, area.title(), Glyph::Settings, "appearance"),
+                Area::Machines => {
+                    for (tab, section) in access::SECTIONS.into_iter().enumerate() {
+                        add(tab, section.label(), section.glyph(), section.slug());
+                    }
+                }
+                _ => {
+                    for (tab, &(slug, title, glyph, _)) in
+                        Workspace::settings_links(area, self.global)
+                            .iter()
+                            .enumerate()
+                    {
+                        add(tab, tr(title), glyph, slug);
+                    }
+                }
+            }
+        }
+        items
+    }
 }
 
 impl Workspace {
@@ -295,23 +335,22 @@ impl Workspace {
     }
 
     pub(super) fn search_settings(&mut self) {
-        let Some(route) = self.settings_route else {
+        let Some(current) = self.settings_route else {
             return;
         };
         let mut commands = Vec::new();
-        let mut add = |page: SettingsRoute, label: &'static str| {
-            commands.push(json!({"id":page.path(),"label":label}));
-        };
-        for &area in route.areas() {
-            add(route.select(area, 0), area.title());
-            for (tab, &(_, label, _, _)) in
-                Self::settings_links(area, route.global).iter().enumerate()
-            {
-                add(route.select(area, tab), tr(label));
+        for global in [current.global, !current.global] {
+            if global != current.global && self.account["role"] != "admin" {
+                break;
             }
-        }
-        for (tab, section) in access::SECTIONS.into_iter().enumerate() {
-            add(route.select(Area::Machines, tab), section.label());
+            let route = SettingsRoute::index(global);
+            for item in route.items() {
+                commands.push(json!({
+                    "id":item.route.path(), "label":item.title,
+                    "hint":format!("{} · {}", route.scope(), item.group),
+                    "keywords":item.description,
+                }));
+            }
         }
         palette::open(json!({"commands":commands}), false, |path| navigate(&path));
     }
@@ -322,50 +361,105 @@ impl Workspace {
         compact: bool,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
-        let admin = self.account["role"] == "admin";
-        let global = route.global;
-        div()
-            .w_full()
+        let mut nav = div().flex().flex_col().size_full().min_h_0().p_3().gap_3();
+        if self.account["role"] == "admin" {
+            nav = nav.child(div().flex().justify_center().child(segment(
+                "settings-scope",
+                [tr("Persönlich"), tr("Administration")],
+                usize::from(route.global),
+                cx,
+                |workspace, index, _| {
+                    let Some(current) = workspace.settings_route else {
+                        return;
+                    };
+                    let next = SettingsRoute::index(index == 1);
+                    if next.global != current.global {
+                        let same = current.page.and_then(|(area, tab)| {
+                            let slug = current.tab_slugs(area).nth(tab)?;
+                            let index = next.tab_slugs(area).position(|s| s == slug)?;
+                            Some(next.select(area, index))
+                        });
+                        same.unwrap_or(next).navigate();
+                    }
+                },
+            )));
+        }
+        nav = nav.child(
+            control("settings-search", cx, Self::search_settings)
+                .outline()
+                .w_full()
+                .h(px(36.))
+                .justify_start()
+                .gap_2()
+                .bg(color(SURFACE))
+                .text_color(color(MUTED))
+                .accessibility_label(tr("Einstellungen durchsuchen"))
+                .child(icon(Glyph::Search, 16., MUTED))
+                .child(div().flex_1().text_sm().child(tr("Suchen")))
+                .when(!compact, |button| {
+                    button.child(div().text_xs().text_color(color(MUTED)).child("Ctrl K"))
+                }),
+        );
+        let mut list = div()
+            .id(if route.global {
+                "settings-admin"
+            } else {
+                "settings-personal"
+            })
             .flex()
             .flex_col()
-            .gap_1()
-            .when(admin, |nav| {
-                nav.child(div().px_2().pb_4().child(segment(
-                    "settings-scope",
-                    [tr("Persönlich"), tr("Administration")],
-                    usize::from(global),
-                    cx,
-                    |workspace, index, _| {
-                        if let Some(current) = workspace.settings_route
-                            && current.global != (index == 1)
-                        {
-                            let next = SettingsRoute::index(index == 1);
-                            match current.page {
-                                Some((area, _)) if next.areas().contains(&area) => {
-                                    next.select(area, 0).navigate()
-                                }
-                                _ => next.navigate(),
-                            }
-                        }
-                    },
-                )))
-            })
-            .children(route.areas().iter().map(|&area| {
-                let title = if area == Area::Machines {
-                    tr("Maschinen & SSH")
-                } else {
-                    area.title()
-                };
-                let active = area == route.selected().0 && !compact;
-                nav(title, area.glyph(), cx, move |_| {
-                    route.select(area, 0).navigate()
-                })
-                .selected(active)
-                .when(active, |button| {
-                    button.bg(color(TINT)).text_color(color(ACCENT))
-                })
-                .when(compact, |b| b.child(icon(Glyph::ChevronRight, 15., MUTED)))
-            }))
+            .min_h_0()
+            .flex_1()
+            .overflow_y_scroll()
+            .gap(px(2.))
+            .pb_3();
+        let mut previous = "";
+        for item in route.items() {
+            if previous != item.group {
+                list = list.child(
+                    div()
+                        .flex_shrink_0()
+                        .px_3()
+                        .pt(px(if previous.is_empty() { 4. } else { 16. }))
+                        .pb_1()
+                        .text_xs()
+                        .text_color(color(MUTED))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(item.group),
+                );
+                previous = item.group;
+            }
+            let active = !compact && route.selected() == item.route.selected();
+            let tone = if active { ACCENT } else { MUTED };
+            list = list.child(
+                control(item.route.path(), cx, move |_| item.route.navigate())
+                    .ghost()
+                    .w_full()
+                    .justify_start()
+                    .flex_shrink_0()
+                    .gap_3()
+                    .h(px(if compact { 44. } else { 34. }))
+                    .px_3()
+                    .accessibility_label(item.title)
+                    .selected(active)
+                    .when(active, |button| {
+                        button.bg(color(TINT)).text_color(color(ACCENT))
+                    })
+                    .child(icon(item.glyph, 16., tone))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_sm()
+                            .truncate()
+                            .child(item.title),
+                    )
+                    .when(compact, |button| {
+                        button.child(icon(Glyph::ChevronRight, 15., MUTED))
+                    }),
+            );
+        }
+        nav.child(list)
     }
 
     pub(super) fn settings(
@@ -375,102 +469,117 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
-        let compact = width < 720.;
-        let show_navigation = compact && route.page.is_none();
+        let compact = width < 740.;
+        let directory = compact && route.page.is_none();
         let editor = forms::in_settings() && (forms::is_open() || forms::loading());
-        let loading = forms::loading();
-        let return_to_navigation = compact && !show_navigation;
+        let return_to_navigation = compact && !directory;
         let back = if return_to_navigation {
             tr("Zurück zu Einstellungen")
         } else {
             tr("Zurück zu Unterhaltungen")
         };
-        let sidebar = 238.;
-        let padding = if compact { 16. } else { 32. };
-        let available =
-            (width - if compact { 0. } else { sidebar } - padding * 2.).clamp(64., 840.);
-        let body = if show_navigation {
-            let _ = forms::panel().remove_attribute("data-positioned");
-            self.settings_navigation(route, true, cx).into_any_element()
+        let sidebar = 268.;
+        let padding = if compact {
+            16.
+        } else if width < 980. {
+            24.
         } else {
-            self.settings_area(route, available, editor, cx)
-                .into_any_element()
+            44.
         };
-        div()
-            .id("settings")
+        let available =
+            (width - if compact { 0. } else { sidebar } - padding * 2.).clamp(64., 900.);
+        let header = div()
             .flex()
-            .flex_col()
-            .size_full()
-            .max_h(window.visual_viewport_bounds().size.height)
-            .bg(color(SURFACE))
+            .items_center()
+            .h(px(58.))
+            .flex_shrink_0()
+            .gap_2()
+            .px_4()
             .child(
-                Toolbar::new("settings-header")
-                    .min_h(px(58.))
-                    .px_4()
-                    .border_b_1()
-                    .border_color(color(LINE))
-                    .child(
-                        control("close-settings", cx, move |workspace| {
-                            if return_to_navigation {
-                                SettingsRoute::index(route.global).navigate();
-                            } else {
-                                workspace.close_settings();
-                            }
-                        })
-                        .ghost()
-                        .icon(Glyph::ArrowLeft)
-                        .tooltip(back)
-                        .accessibility_label(back),
-                    )
-                    .content(Label::new(tr("Einstellungen")).text_lg())
-                    .content(div().flex_1())
-                    .child(
-                        control("settings-search", cx, Self::search_settings)
-                            .ghost()
-                            .icon(Glyph::Search)
-                            .disabled(loading)
-                            .when(loading, |button| button.cursor_default())
-                            .tooltip(tr("Einstellungen durchsuchen"))
-                            .accessibility_label(tr("Einstellungen durchsuchen")),
-                    ),
+                control("close-settings", cx, move |workspace| {
+                    if return_to_navigation {
+                        SettingsRoute::index(route.global).navigate()
+                    } else {
+                        workspace.close_settings()
+                    }
+                })
+                .ghost()
+                .icon(Glyph::ArrowLeft)
+                .tooltip(back)
+                .accessibility_label(back),
             )
             .child(
                 div()
-                    .flex()
-                    .flex_1()
-                    .min_h_0()
-                    .when(!compact, |row| {
-                        row.child(
-                            div()
-                                .id("settings-sidebar")
-                                .w(px(sidebar))
-                                .flex_shrink_0()
-                                .overflow_y_scroll()
-                                .p_3()
-                                .border_r_1()
-                                .border_color(color(LINE))
-                                .bg(color(NAVIGATION))
-                                .child(self.settings_navigation(route, false, cx)),
-                        )
-                    })
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_lg()
+                    .child(tr("Einstellungen")),
+            )
+            .when(return_to_navigation, |row| {
+                row.child(div().flex_1()).child(
+                    control("settings-search-mobile", cx, Self::search_settings)
+                        .ghost()
+                        .icon(Glyph::Search)
+                        .accessibility_label(tr("Einstellungen durchsuchen")),
+                )
+            });
+        let mut shell = div()
+            .id("settings")
+            .flex()
+            .size_full()
+            .min_h_0()
+            .bg(color(SURFACE))
+            .max_h(window.visual_viewport_bounds().size.height);
+        if compact {
+            shell = shell
+                .flex_col()
+                .child(header.border_b_1().border_color(color(LINE)));
+            if directory {
+                let _ = forms::panel().remove_attribute("data-positioned");
+                return shell
                     .child(
                         div()
-                            .id(format!("settings-body-{}-{editor}", route.path()))
                             .flex_1()
-                            .min_w_0()
                             .min_h_0()
-                            .when(!editor || show_navigation, |pane| pane.overflow_y_scroll())
-                            .child(
-                                div()
-                                    .w_full()
-                                    .max_w(px(840. + padding * 2.))
-                                    .mx_auto()
-                                    .p(px(padding))
-                                    .when(editor && !show_navigation, |pane| {
-                                        pane.h_full().flex().flex_col().min_h_0()
-                                    })
-                                    .child(body),
-                            ),
+                            .child(self.settings_navigation(route, true, cx)),
+                    )
+                    .into_any_element();
+            }
+        } else {
+            shell = shell.child(
+                div()
+                    .w(px(sidebar))
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .h_full()
+                    .border_r_1()
+                    .border_color(color(LINE))
+                    .bg(color(NAVIGATION))
+                    .child(header)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .child(self.settings_navigation(route, false, cx)),
+                    ),
+            );
+        }
+        shell
+            .child(
+                div()
+                    .id(format!("settings-body-{}-{editor}", route.path()))
+                    .flex_1()
+                    .min_w_0()
+                    .min_h_0()
+                    .when(!editor, |view| view.overflow_y_scroll())
+                    .child(
+                        div()
+                            .w_full()
+                            .max_w(px(900. + padding * 2.))
+                            .mx_auto()
+                            .p(px(padding))
+                            .when(editor, |view| view.h_full().flex().flex_col().min_h_0())
+                            .child(self.settings_area(route, available, editor, cx)),
                     ),
             )
             .into_any_element()
@@ -484,15 +593,16 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
         let (area, active) = route.selected();
-        let links = Self::settings_links(area, route.global);
-        let tab = links.get(active).map(|(_, label, _, _)| tr(label));
-        let compact = available < 550.;
-        let machines = area == Area::Machines;
+        let item = route
+            .items()
+            .into_iter()
+            .find(|item| item.route.selected() == (area, active))
+            .unwrap();
         let body = if editor {
-            forms::settings_view(available, area.title(), tab).into_any_element()
+            forms::settings_view(available, area.title(), Some(item.title)).into_any_element()
         } else if area == Area::Display {
-            display_settings(cx).into_any_element()
-        } else if machines && self.settings_access.is_some() {
+            display_settings(available, cx).into_any_element()
+        } else if area == Area::Machines && self.settings_access.is_some() {
             self.access_settings(access::SECTIONS[active], cx)
                 .into_any_element()
         } else {
@@ -501,38 +611,57 @@ impl Workspace {
             })
             .into_any_element()
         };
+        let heading = div()
+            .flex()
+            .flex_col()
+            .flex_shrink_0()
+            .gap_1()
+            .pb_4()
+            .border_b_1()
+            .border_color(color(LINE))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .text_xs()
+                    .text_color(color(MUTED))
+                    .child(icon(
+                        if route.global {
+                            Glyph::ShieldAlert
+                        } else {
+                            Glyph::User
+                        },
+                        14.,
+                        MUTED,
+                    ))
+                    .child(route.scope())
+                    .child(icon(Glyph::ChevronRight, 12., MUTED))
+                    .child(item.group),
+            )
+            .child(
+                div()
+                    .id("settings-heading")
+                    .role(gpui_kit::Role::Heading)
+                    .aria_level(1)
+                    .mt_1()
+                    .text_size(px(if available < 500. { 23. } else { 28. }))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(item.title),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .line_height(px(20.))
+                    .text_color(color(MUTED))
+                    .child(item.description),
+            );
         div()
             .flex()
             .flex_col()
             .gap_4()
             .when(editor, |view| view.flex_1().min_h_0())
-            .child(
-                div()
-                    .id("settings-heading")
-                    .flex_shrink_0()
-                    .role(gpui_kit::Role::Heading)
-                    .aria_level(1)
-                    .text_size(px(26.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(area.title()),
-            )
-            .when(links.len() > 1, |view| {
-                view.child(setting_tabs(links.iter().enumerate().map(
-                    |(index, &(_, label, glyph, _))| {
-                        setting_tab(
-                            index,
-                            tr(label),
-                            (!compact).then_some(glyph),
-                            active == index,
-                            cx,
-                            move |_| route.select(area, index).navigate(),
-                        )
-                    },
-                )))
-            })
-            .when(machines, |view| {
-                view.child(access::tabs(route, active, compact, cx))
-            })
+            .child(heading)
             .child(body)
     }
 
@@ -628,59 +757,195 @@ impl Workspace {
     }
 }
 
-fn display_settings(cx: &mut Context<Workspace>) -> gpui_kit::Div {
-    use crate::appearance::ThemePreference;
-
-    let display = crate::appearance::current();
-    let row = |title: &'static str| {
+fn theme_preview(dark: bool, split: bool) -> gpui_kit::Div {
+    let line = |w, shade| {
         div()
-            .min_h(px(62.))
+            .w(px(w))
+            .max_w_full()
+            .h(px(4.))
+            .rounded_sm()
+            .bg(gpui_kit::rgb(shade))
+    };
+    let bg = if dark { 0x23242c } else { 0xffffff };
+    let ink = if dark { 0x686b7d } else { 0xdadbe5 };
+    let muted = if dark { 0x454756 } else { 0xecedf3 };
+    div()
+        .w_full()
+        .h(px(82.))
+        .rounded_md()
+        .overflow_hidden()
+        .bg(gpui_kit::rgb(bg))
+        .border_1()
+        .border_color(color(LINE))
+        .flex()
+        .child(
+            div()
+                .w_1_4()
+                .h_full()
+                .p_2()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .bg(gpui_kit::rgb(if dark || split {
+                    0x16171f
+                } else {
+                    0xf6f6fa
+                }))
+                .child(line(28., 0x8e81ec))
+                .child(line(35., if split { 0x575869 } else { ink }))
+                .child(line(24., if split { 0x575869 } else { ink })),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .p_2()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div().flex().justify_end().child(
+                        div()
+                            .bg(gpui_kit::rgb(if dark { 0x443b78 } else { 0xe7e2ff }))
+                            .rounded_md()
+                            .p_1()
+                            .child(line(44., 0x9688ef)),
+                    ),
+                )
+                .child(line(80., ink))
+                .child(line(50., ink))
+                .child(div().flex_1())
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(12.))
+                        .rounded_md()
+                        .bg(gpui_kit::rgb(muted)),
+                ),
+        )
+}
+
+fn display_settings(available: f32, cx: &mut Context<Workspace>) -> gpui_kit::Div {
+    use crate::appearance::ThemePreference;
+    let display = crate::appearance::current();
+    let row = |title: &'static str, note: &'static str| {
+        div()
+            .min_h(px(78.))
             .flex()
             .flex_wrap()
             .items_center()
             .justify_between()
-            .gap_2()
-            .py_2()
-            .px_2()
+            .gap_3()
+            .py_4()
             .border_b_1()
             .border_color(color(LINE))
-            .child(Label::new(title))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .min_w(px(available.min(233.)))
+                    .flex_1()
+                    .child(Label::new(title))
+                    .child(div().text_sm().text_color(color(MUTED)).child(note)),
+            )
     };
     let owner = cx.weak_entity();
+    let themes = div()
+        .flex()
+        .w_full()
+        .gap(px(if available < 500. { 6. } else { 14. }))
+        .children(
+            ThemePreference::ALL
+                .into_iter()
+                .enumerate()
+                .map(|(index, preference)| {
+                    let selected = display.preference == preference;
+                    let name = preference.label();
+                    kit_button(("settings-theme", index))
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            let mut display = crate::appearance::current();
+                            display.preference = preference;
+                            display.save();
+                            apply_theme(cx);
+                            cx.notify();
+                        }))
+                        .ghost()
+                        .flex_1()
+                        .h(px(134.))
+                        .min_w_0()
+                        .px(px(if available < 500. { 5. } else { 10. }))
+                        .rounded_lg()
+                        .border_1()
+                        .border_color(color(if selected { ACCENT } else { LINE }))
+                        .when(selected, |button| button.bg(color(TINT)))
+                        .accessibility_label(name)
+                        .selected(selected)
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .flex_col()
+                                .gap_2()
+                                .child(theme_preview(
+                                    preference == ThemePreference::Dark,
+                                    preference == ThemePreference::System,
+                                ))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .gap_1()
+                                        .text_sm()
+                                        .when(selected, |row| {
+                                            row.text_color(color(ACCENT)).child(icon(
+                                                Glyph::Check,
+                                                14.,
+                                                ACCENT,
+                                            ))
+                                        })
+                                        .child(name),
+                                ),
+                        )
+                }),
+        );
     div()
-        .border_t_1()
-        .border_color(color(LINE))
-        .child(row(tr("Sprache")).child(segment(
-            "settings-language",
-            ["Deutsch", "English"],
-            usize::from(display.english),
-            cx,
-            |_, i, cx| {
-                let mut display = crate::appearance::current();
-                display.english = i == 1;
-                display.save();
-                apply_theme(cx);
-            },
-        )))
+        .flex()
+        .flex_col()
+        .w_full()
         .child(
-            row(tr("Design")).child(segment(
-                "settings-theme",
-                ThemePreference::ALL.map(ThemePreference::label),
-                ThemePreference::ALL
-                    .iter()
-                    .position(|mode| *mode == display.preference)
-                    .unwrap_or_default(),
+            div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .pb_5()
+                .border_b_1()
+                .border_color(color(LINE))
+                .child(Label::new(tr("Design")))
+                .child(themes),
+        )
+        .child(
+            row(tr("Sprache"), tr("Sprache der Menüs und Dialoge")).child(segment(
+                "settings-language",
+                ["Deutsch", "English"],
+                usize::from(display.english),
                 cx,
                 |_, i, cx| {
                     let mut display = crate::appearance::current();
-                    display.preference = ThemePreference::ALL[i];
+                    display.english = i == 1;
                     display.save();
                     apply_theme(cx);
                 },
             )),
         )
         .child(
-            row(tr("Diagnosedetails im Verlauf")).child(
+            row(
+                tr("Diagnosedetails im Verlauf"),
+                tr("Zeige zusätzliche Informationen zu Werkzeugaufrufen."),
+            )
+            .child(
                 Switch::new("settings-diagnostics")
                     .cursor_pointer()
                     .checked(display.diagnostics)

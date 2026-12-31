@@ -337,6 +337,14 @@ pub fn write(
             identity::manage(store, user, &query, &args)?
         }
         "saveMachine" | "savePool" => targets::configure(db, user, &query, &args)?,
+        "machineConfiguration" => targets::declarative::machines(store, user, &args)?,
+        "managedPoolConfiguration" => targets::declarative::pool(store, user, &args)?,
+        "saveMachineConfiguration" => {
+            let (answer, paused) = targets::declarative::save_machines(store, user, &args)?;
+            wake.extend(paused.into_iter().map(|id| (id, true)));
+            answer
+        }
+        "savePoolConfiguration" => targets::declarative::save_pool(store, user, &args)?,
         "deleteResource" => {
             wake.extend(
                 targets::remove(db, user, &args)?

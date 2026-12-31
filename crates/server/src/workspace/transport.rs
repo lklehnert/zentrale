@@ -1,6 +1,7 @@
 //! Only operator-pinned SSH endpoints and explicitly admitted Git origins.
 //! Run worker SSH without inheriting the service’s configuration or agent.
 use super::*;
+use base64ct::{Base64, Encoding};
 use std::{
     fs,
     io::Write,
@@ -87,6 +88,61 @@ pub fn quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
+pub(crate) fn known_hosts(value: &Value) -> Result<()> {
+    let bad = "known_hosts erwartet öffentliche OpenSSH-Hostschlüssel oder CA-Einträge.";
+    let Some(value) = value.as_str().or_else(|| value.is_null().then_some("")) else {
+        return Err(bad.into());
+    };
+    for line in value
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+    {
+        let mut fields = line.split_ascii_whitespace();
+        let hosts = match fields.next() {
+            Some("@cert-authority" | "@revoked") => fields.next(),
+            hosts => hosts.filter(|hosts| !hosts.starts_with('@')),
+        }
+        .ok_or(bad)?;
+        if hosts.chars().any(char::is_control) || hosts.split(',').any(str::is_empty) {
+            return Err(bad.into());
+        }
+        let algorithm = fields.next().ok_or(bad)?;
+        let key = Base64::decode_vec(fields.next().ok_or(bad)?).map_err(|_| bad)?;
+        let len = (algorithm.len() as u32).to_be_bytes();
+        if !matches!(
+            algorithm,
+            "ssh-ed25519"
+                | "ssh-rsa"
+                | "ssh-mldsa44-ed25519"
+                | "ecdsa-sha2-nistp256"
+                | "ecdsa-sha2-nistp384"
+                | "ecdsa-sha2-nistp521"
+                | "sk-ssh-ed25519@openssh.com"
+                | "sk-ecdsa-sha2-nistp256@openssh.com"
+        ) || !key.starts_with(&len)
+            || !key[4..].starts_with(algorithm.as_bytes())
+            || key.len() <= 4 + algorithm.len()
+        {
+            return Err(bad.into());
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn legacy_host_trust(db: &Connection, value: &Value) -> Result<String> {
+    let port = value["port"]
+        .as_u64()
+        .unwrap_or(22)
+        .try_into()
+        .map_err(|_| BAD)?;
+    let host = Host::new(text(value, "host"), port, text(value, "user"))?;
+    match Scratch::pins(&host, db, text(value, "ownerId")) {
+        Err(Error::MissingSshHostKey(_)) => Ok(String::new()),
+        result => result,
+    }
+}
+
 pub struct Scratch(pub PathBuf);
 impl Drop for Scratch {
     fn drop(&mut self) {
@@ -155,7 +211,7 @@ impl Scratch {
     pub(super) fn ssh(
         &self,
         host: &Host,
-        hops: &[(Host, u64)],
+        hops: &[(Host, Value)],
         pins: &[String],
     ) -> Result<Vec<String>> {
         let dir = self.0.to_str().ok_or(Error::Internal)?;
@@ -182,14 +238,16 @@ UpdateHostKeys no
             self.write(&format!("known_hop_{i}"), known.as_bytes())?;
             jumps.push(format!("hop-{i}"));
             config.push_str(&format!(
-                "Host hop-{i}\nHostName {}\nPort {}\nUser {}\nIdentityFile {dir}/hop-{i}\nUserKnownHostsFile {dir}/known_hop_{i}\n",
+                "Host hop-{i}\nHostName {}\nPort {}\nUser {}\nUserKnownHostsFile {dir}/known_hop_{i}\n",
                 peer.name, peer.port, peer.user
             ));
+            self.identity_files(&mut config, dir, &format!("hop-{i}"));
         }
         config.push_str(&format!(
-            "Host destination\nHostName {}\nPort {}\nUser {}\nIdentityFile {dir}/identity\nUserKnownHostsFile {dir}/known_hosts\n",
+            "Host destination\nHostName {}\nPort {}\nUser {}\nUserKnownHostsFile {dir}/known_hosts\n",
             host.name, host.port, host.user
         ));
+        self.identity_files(&mut config, dir, "identity");
         self.write("known_hosts", destination.as_bytes())?;
         self.write("config", config.as_bytes())?;
         let mut args = vec![
@@ -202,6 +260,16 @@ UpdateHostKeys no
             args.extend(["-J".into(), jumps.join(",")]);
         }
         Ok(args)
+    }
+
+    fn identity_files(&self, config: &mut String, dir: &str, stem: &str) {
+        config.push_str(&format!("IdentityFile {dir}/{stem}\n"));
+        for suffix in ["-compatible", "-previous", "-previous-compatible"] {
+            let file = format!("{stem}{suffix}");
+            if self.0.join(&file).is_file() {
+                config.push_str(&format!("IdentityFile {dir}/{file}\n"));
+            }
+        }
     }
 }
 

@@ -97,7 +97,7 @@ impl Error {
             Self::Invalid(s) | Self::ActionRequired(s) => s,
             Self::InvalidDetail(_) => "Ungültige Eingabe.",
             Self::MissingSshHostKey(_) => {
-                "SSH-Hostschlüssel fehlt. Füge ihn unter Vertrauenswürdige Hosts hinzu."
+                "SSH-Hostschlüssel fehlt. Trage ihn in known_hosts in der YAML-Konfiguration ein."
             }
             Self::Session => "Anmeldung erforderlich",
             Self::Internal => "Interner Fehler",
@@ -461,7 +461,7 @@ async fn api(
             }
             if let Some(data)=chat::read(&store.db,&user,&req)?{return Ok(data)}
             let deleted=req.query=="deleteConversation";
-            let permissions=deleted||matches!(req.query.as_str(),"setModelPresetPolicy"|"saveUser"|"setHumanizer"|"setTargetGrants"|"trustHostKey"|"deleteSSHKey"|"saveMachine"|"savePool"|"deleteResource");
+            let permissions=deleted||matches!(req.query.as_str(),"setModelPresetPolicy"|"saveUser"|"setHumanizer"|"setTargetGrants"|"trustHostKey"|"deleteSSHKey"|"saveMachine"|"savePool"|"saveMachineConfiguration"|"savePoolConfiguration"|"deleteResource");
             let (data, jobs)=chat::write(&mut store,&user,req,&app.turns,app.issuer())?;
             // Signal the runners in write order, including when a client disconnects.
             for (agent, interrupt) in jobs {

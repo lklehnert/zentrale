@@ -2,6 +2,7 @@
 //! Only the owner can select a target. Personal targets cannot be delegated.
 use super::*;
 use std::collections::HashSet;
+pub(crate) mod declarative;
 mod pool_config;
 pub use pool_config::configuration;
 
@@ -116,7 +117,9 @@ fn references(db: &Connection, kind: &str, key: &str) -> Result<(bool, bool)> {
         UNION ALL SELECT 1 FROM targets t,json_each(t.data,'$.memberIds') m
         WHERE ?2='machine' AND t.kind='pool' AND m.value=?3), EXISTS(
         SELECT 1 FROM targets t,json_each(t.data,'$.jumps') j
-        WHERE ?2='machine' AND t.kind='machine' AND j.value=?3)",
+        WHERE ?2='machine' AND t.kind='machine' AND j.value=?3
+        UNION ALL SELECT 1 FROM targets t,json_each(t.data,'$.machines') m,json_each(m.value,'$.jumps') j
+        WHERE ?2='machine' AND t.kind='pool' AND j.value=?3)",
         params![format!("{kind}:{key}"), kind, key],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?)
@@ -144,6 +147,9 @@ pub fn remove(db: &Connection, user: &Value, args: &Value) -> Result<Vec<String>
         for mut pool in pools {
             let members = pool["memberIds"].as_array_mut().ok_or(UNKNOWN)?;
             members.retain(|member| member != key);
+            if let Some(previous) = pool["legacyMemberIds"].as_array_mut() {
+                previous.retain(|member| member != key);
+            }
             let _ = pool.as_object_mut().unwrap().remove("configurationYaml");
             let id = text(&pool, "id");
             tx.execute(
@@ -158,7 +164,11 @@ pub fn remove(db: &Connection, user: &Value, args: &Value) -> Result<Vec<String>
             paused.extend(release_chats(&tx, &format!("pool:{id}"), Some(&remaining))?);
         }
     }
+    identity::target_keys::delete(&tx, kind, &data)?;
     tx.execute("DELETE FROM targets WHERE kind=? AND id=?", [kind, key])?;
+    if kind == "machine" {
+        declarative::invalidate(&tx, text(&data, "ownerId"))?;
+    }
     tx.commit()?;
     Ok(paused)
 }
@@ -244,6 +254,9 @@ pub fn configure(db: &Connection, user: &Value, op: &str, args: &Value) -> Resul
     data["id"] = key.into();
     data["ownerId"] = owner.into();
     if kind == "machine" {
+        if data["sshKeys"].is_object() && data["keyId"] != input["keyId"] {
+            return Err("Diese Maschine verwendet automatisch verwaltete SSH-Schlüssel.".into());
+        }
         data["name"] = config::display_name(text(input, "name"))
             .ok_or("Ungültiger Name")?
             .into();
@@ -275,30 +288,38 @@ pub fn configure(db: &Connection, user: &Value, op: &str, args: &Value) -> Resul
         let previous = chat::project(&data, "memberIds machines");
         pool_config::update(&tx, input, &mut data, exists)?;
         if in_use && previous != chat::project(&data, "memberIds machines") {
-            let target = format!("pool:{key}");
-            let members = pool_members(&tx, &data)?
-                .iter()
-                .map(|peer| workspace::Machine::load(&tx, peer).map(|m| m.member_id()))
-                .collect::<Result<HashSet<_>>>()?;
-            let bound = chat::rows(
-                &tx,
-                "SELECT json_object('id',id,'member',data->>'preferredMember') FROM conversations
-                     WHERE kind='agent' AND data->>'preferredTarget'=?",
-                [&target],
-            )?;
-            for chat in bound {
-                let preferred = text(&chat, "member");
-                let actual = workspaces::selected(&tx, text(&chat, "id"), &target, preferred)?;
-                let selected = actual.as_deref().unwrap_or(preferred);
-                if !members.contains(selected) {
-                    return Err(BUSY.into());
-                }
-            }
+            check_pool_placements(&tx, &data)?;
         }
     }
     tx.execute("INSERT INTO targets(kind,id,data,created_at) VALUES (?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data",params![kind,key,data,timestamp(&tx)?])?;
+    if kind == "machine" {
+        declarative::invalidate(&tx, owner)?;
+    }
     tx.commit()?;
     Ok(json!(true))
+}
+
+fn check_pool_placements(db: &Connection, data: &Value) -> Result<()> {
+    let target = format!("pool:{}", text(data, "id"));
+    let members = pool_members(db, data)?
+        .iter()
+        .map(|peer| workspace::Machine::load(db, peer).map(|m| m.member_id()))
+        .collect::<Result<HashSet<_>>>()?;
+    let bound = chat::rows(
+        db,
+        "SELECT json_object('id',id,'member',data->>'preferredMember') FROM conversations
+                     WHERE kind='agent' AND data->>'preferredTarget'=?",
+        [&target],
+    )?;
+    for chat in bound {
+        let preferred = text(&chat, "member");
+        let actual = workspaces::selected(db, text(&chat, "id"), &target, preferred)?;
+        let selected = actual.as_deref().unwrap_or(preferred);
+        if !members.contains(selected) {
+            return Err(BUSY.into());
+        }
+    }
+    Ok(())
 }
 
 pub fn members(db: &Connection, kind: &str, key: &str) -> Result<Vec<Value>> {
@@ -326,11 +347,24 @@ fn pool_members(db: &Connection, data: &Value) -> Result<Vec<Value>> {
         if machines.len() != ids.len() {
             return Err(UNKNOWN.into());
         }
-        if !data["keyId"].is_null() {
-            for peer in &mut machines {
+        for peer in &mut machines {
+            if data["sshKeys"].is_object() {
+                if data["legacyMemberIds"]
+                    .as_array()
+                    .is_some_and(|ids| ids.contains(&peer["id"]))
+                {
+                    peer["fallbackKeys"] = peer["sshKeys"].clone();
+                    peer["fallbackKeyId"] = peer["keyId"].clone();
+                }
+                peer["sshKeys"] = data["sshKeys"].clone();
                 peer["keyId"] = data["keyId"].clone();
                 peer["poolId"] = data["id"].clone();
+            } else if !data["keyId"].is_null() {
+                peer["keyId"] = data["keyId"].clone();
+                peer["poolId"] = data["id"].clone();
+                peer.as_object_mut().ok_or(UNKNOWN)?.remove("sshKeys");
             }
+            peer["poolKnownHosts"] = data["knownHosts"].clone();
         }
         return Ok(machines);
     }
@@ -347,6 +381,10 @@ fn pool_members(db: &Connection, data: &Value) -> Result<Vec<Value>> {
         peer["ownerId"] = data["ownerId"].clone();
         peer["keyId"] = data["keyId"].clone();
         peer["legacyPoolId"] = data["id"].clone();
+        if data["sshKeys"].is_object() {
+            peer["sshKeys"] = data["sshKeys"].clone();
+            peer["poolKnownHosts"] = data["knownHosts"].clone();
+        }
     }
     Ok(peers)
 }

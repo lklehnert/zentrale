@@ -76,8 +76,7 @@ pub(crate) struct Machine {
     device: Option<String>,
     host: Host,
     owner: String,
-    key: u64,
-    hops: Vec<(Host, u64)>,
+    hops: Vec<(Host, Value)>,
 }
 
 pub fn validate_machine(db: &Connection, v: &Value) -> Result<()> {
@@ -92,7 +91,7 @@ pub fn validate_machine(db: &Connection, v: &Value) -> Result<()> {
 impl Machine {
     pub(crate) fn load(db: &Connection, v: &Value) -> Result<Self> {
         let owner = text(v, "ownerId");
-        let (host, key) = peer(v)?;
+        let host = peer(v)?;
         let mut hops = Vec::new();
         let mut seen = std::collections::HashSet::from([text(v, "id")]);
         if !v["jumps"].is_null() {
@@ -108,18 +107,20 @@ impl Machine {
                             .into(),
                     );
                 }
-                hops.push(peer(&hop)?);
+                hops.push((
+                    peer(&hop)?,
+                    chat::project(&hop, "id keyId sshKeys knownHosts"),
+                ));
             }
         }
         Ok(Self {
             config: chat::project(
                 v,
-                "id name ownerId host user port jumps keyId properties gpuDevices sandbox legacyPoolId poolId",
+                "id name ownerId host user port jumps keyId properties gpuDevices sandbox legacyPoolId poolId sshKeys knownHosts poolKnownHosts fallbackKeyId fallbackKeys",
             ),
             device: device(v),
             owner: owner.into(),
             host,
-            key,
             hops,
         })
     }
@@ -128,10 +129,22 @@ impl Machine {
         let mut pins = self
             .hops
             .iter()
-            .map(|(host, _)| Scratch::pins(host, db, &self.owner))
+            .map(|(host, data)| host_pins(db, host, &self.owner, &data["knownHosts"]))
             .collect::<Result<Vec<_>>>()?;
         let pool = text(&self.config, "legacyPoolId");
-        let hosts = if pool.is_empty() {
+        let hosts = if let Some(policy) = self.config["poolKnownHosts"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+        {
+            // Inline members and the CA policy belong to the same pool document.
+            // A named machine's separate trust must not override a pool policy.
+            let member = text(&self.config, "knownHosts");
+            if !pool.is_empty() && !member.is_empty() {
+                Some(format!("{policy}\n{member}"))
+            } else {
+                Some(policy.to_owned())
+            }
+        } else if pool.is_empty() || self.config["sshKeys"].is_object() {
             None
         } else {
             // Preserve the imported pool's own known_hosts policy, including
@@ -147,7 +160,7 @@ impl Machine {
                     rusqlite::params![
                         pool,
                         self.owner,
-                        i64::try_from(self.key).map_err(|_| UNAVAILABLE)?,
+                        self.config["keyId"].as_i64().ok_or(UNAVAILABLE)?,
                         self.host.name,
                         self.host.user,
                         self.host.port
@@ -160,7 +173,7 @@ impl Machine {
         };
         pins.push(match hosts {
             Some(hosts) => hosts,
-            None => Scratch::pins(&self.host, db, &self.owner)?,
+            None => host_pins(db, &self.host, &self.owner, &self.config["knownHosts"])?,
         });
         Ok(pins)
     }
@@ -173,27 +186,9 @@ impl Machine {
     ) -> Result<(Scratch, Command)> {
         let pins = self.pins(&store.db)?;
         let dir = Scratch::new()?;
-        let pool = text(&self.config, "poolId");
-        let pool = if pool.is_empty() {
-            text(&self.config, "legacyPoolId")
-        } else {
-            pool
-        };
-        let (purpose, target) = if pool.is_empty() {
-            ("machine", text(&self.config, "id"))
-        } else {
-            ("pool", pool)
-        };
-        dir.write(
-            "identity",
-            &identity::machine_key(store, &self.owner, self.key, purpose, target)?,
-        )?;
-        for (i, (_, key)) in self.hops.iter().enumerate() {
-            let target = self.config["jumps"][i].as_str().ok_or(UNAVAILABLE)?;
-            dir.write(
-                &format!("hop-{i}"),
-                &identity::machine_key(store, &self.owner, *key, "machine", target)?,
-            )?;
+        write_login(store, &dir, &self.owner, &self.config, "identity")?;
+        for (i, (_, data)) in self.hops.iter().enumerate() {
+            write_login(store, &dir, &self.owner, data, &format!("hop-{i}"))?;
         }
         let ssh = dir.ssh(&self.host, &self.hops, &pins)?;
         let mut cmd = dir.command(&ssh[0]);
@@ -332,7 +327,80 @@ impl Machine {
     }
 }
 
-fn peer(v: &Value) -> Result<(Host, u64)> {
+fn host_pins(db: &Connection, host: &Host, owner: &str, policy: &Value) -> Result<String> {
+    match policy.as_str() {
+        Some(policy)
+            if policy.lines().any(|line| {
+                let line = line.trim();
+                !line.is_empty() && !line.starts_with('#')
+            }) =>
+        {
+            Ok(policy.into())
+        }
+        Some(_) => Err(Error::MissingSshHostKey(host.alias())),
+        None => Scratch::pins(host, db, owner),
+    }
+}
+
+fn write_pair(
+    store: &mut Store,
+    dir: &Scratch,
+    owner: &str,
+    kind: &str,
+    id: &str,
+    stem: &str,
+) -> Result<()> {
+    dir.write(
+        stem,
+        &identity::target_keys::load(store, owner, kind, id, "postQuantum")?,
+    )?;
+    dir.write(
+        &format!("{stem}-compatible"),
+        &identity::target_keys::load(store, owner, kind, id, "compatible")?,
+    )
+}
+
+fn write_login(
+    store: &mut Store,
+    dir: &Scratch,
+    owner: &str,
+    data: &Value,
+    stem: &str,
+) -> Result<()> {
+    let id = text(data, "id");
+    let pool = [text(data, "poolId"), text(data, "legacyPoolId")]
+        .into_iter()
+        .find(|id| !id.is_empty());
+    let (kind, target) = pool.map_or(("machine", id), |id| ("pool", id));
+    if data["sshKeys"].is_object() {
+        write_pair(store, dir, owner, kind, target, stem)?;
+        // Previously a named pool could let every member use its own login.
+        if data["fallbackKeys"].is_object() {
+            write_pair(
+                store,
+                dir,
+                owner,
+                "machine",
+                id,
+                &format!("{stem}-previous"),
+            )?;
+        } else if let Some(key) = data["fallbackKeyId"].as_u64() {
+            dir.write(
+                &format!("{stem}-previous"),
+                &identity::machine_key(store, owner, key, "machine", id)?,
+            )?;
+        }
+    } else {
+        let key = data["keyId"].as_u64().ok_or(UNAVAILABLE)?;
+        dir.write(
+            stem,
+            &identity::machine_key(store, owner, key, kind, target)?,
+        )?;
+    }
+    Ok(())
+}
+
+fn peer(v: &Value) -> Result<Host> {
     let port = if v["port"].is_null() {
         22
     } else {
@@ -341,10 +409,10 @@ fn peer(v: &Value) -> Result<(Host, u64)> {
             .and_then(|n| n.try_into().ok())
             .ok_or(UNAVAILABLE)?
     };
-    Ok((
-        Host::new(text(v, "host"), port, text(v, "user"))?,
-        v["keyId"].as_u64().ok_or(UNAVAILABLE)?,
-    ))
+    if v["keyId"].as_u64().is_none() && !v["sshKeys"].is_object() {
+        return Err(UNAVAILABLE.into());
+    }
+    Host::new(text(v, "host"), port, text(v, "user"))
 }
 
 pub async fn probe(app: &App, peer: &Value, pool: bool) -> Value {

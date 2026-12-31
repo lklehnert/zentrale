@@ -1,11 +1,9 @@
 //! Form values, validation and submissions for the shared Kit dialog.
 use crate::browser::{label, post, window};
 pub mod account;
-mod guide;
 mod kit;
 mod native;
 mod picker;
-pub use guide::focus;
 pub(crate) use kit::{inline_view, login_view, settings_view};
 pub(crate) use picker::{attach as attach_picker, refresh as refresh_picker};
 use serde_json::{Value, json};
@@ -629,14 +627,6 @@ impl Form {
         self
     }
 
-    pub fn id_selector(&mut self, name: &'static str, label: &str) -> web_sys::HtmlSelectElement {
-        let node = append(&append(&self.controls, "label", label), "select", "");
-        node.set_attribute("name", name).unwrap();
-        node.set_attribute("required", "").unwrap();
-        self.fields.push((name, "number?", Vec::new()));
-        node.unchecked_into()
-    }
-
     pub fn select(
         mut self,
         name: &'static str,
@@ -890,7 +880,7 @@ impl Form {
         let done = Rc::new(done);
         let submit = Closure::<dyn Fn(Event)>::new(move |e: Event| {
             e.prevent_default();
-            if button.disabled() || guide::advance(self.action) {
+            if button.disabled() {
                 return;
             }
             clear_feedback();

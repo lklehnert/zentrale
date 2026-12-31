@@ -148,7 +148,7 @@ try {
       ),
   );
   // The pool row actions are rendered on the GPUI canvas.
-  await page.mouse.click(1090, 264);
+  await page.mouse.click(1111, 232);
   const pool = page.locator("#panel");
   await expect(pool.locator(".connection-row")).toHaveCount(2);
   const worker = pool.locator(".connection-row").filter({ hasText: "Worker" });
@@ -163,11 +163,17 @@ try {
   );
   await page.keyboard.press("Escape");
   await expect(pool).toBeHidden();
-  await page.mouse.click(1054, 264);
+  await page.mouse.click(1075, 232);
   const monaco = page.locator(".pool-config-editor .monaco-editor");
   await expect(monaco).toBeVisible({ timeout: 20000 });
   await page.screenshot({ path: "/tmp/zentrale-pool-editor.png" });
-  const poolDocument = pool.locator('textarea[name="input.yaml"]');
+  const poolDocument = pool.locator('textarea[name="yaml"]');
+  await expect(
+    pool.getByRole("button", { name: "Post-Quantum kopieren" }),
+  ).toBeVisible();
+  await expect(
+    pool.getByRole("button", { name: "Kompatiblen Schlüssel kopieren" }),
+  ).toBeVisible();
   await expect(poolDocument).toHaveValue(/member_ids:[\s\S]*worker/);
   await monaco.locator(".view-lines").click();
   await page.keyboard.press("Control+Home");
@@ -178,6 +184,23 @@ try {
   expect(
     (await api("poolConfiguration", { id: "pool" })).poolConfiguration.yaml,
   ).toMatch(/^# Browser fixture/);
+  // Both pages share the same inventory.
+  await page.goto("/#/settings/personal/machines/hosts");
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  );
+  await page.mouse.click(400, 186);
+  await expect(monaco).toBeVisible();
+  await expect(poolDocument).toHaveValue(/known_hosts:/);
+  await expect(poolDocument).toHaveValue(/jumps:/);
+  await expect(
+    pool.getByRole("button", { name: "Post-Quantum kopieren" }),
+  ).toHaveCount(3);
+  await page.keyboard.press("Escape");
+  await expect(pool).toBeHidden();
   await page.goto("/#/chats/" + chat);
   expect((await ctx.request.get("/ide/" + chat + "/invalid/")).status()).toBe(
     404,

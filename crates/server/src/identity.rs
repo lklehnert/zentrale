@@ -6,6 +6,7 @@ use std::os::unix::fs::{DirBuilderExt, symlink};
 use std::process::{Command, Stdio};
 
 mod key_names;
+pub(crate) mod target_keys;
 
 type Secret = Zeroizing<Vec<u8>>;
 

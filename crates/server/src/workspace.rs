@@ -12,6 +12,7 @@ pub(crate) use private::PrivateWorkspace;
 use std::collections::BTreeMap;
 pub(crate) use transport::Group;
 use transport::{Host, Scratch};
+pub(crate) use transport::{known_hosts, legacy_host_trust};
 
 pub const VM_REQUIRED: &str = "Wähle eine Maschine oder einen Pool für die MicroVM.";
 pub const VPN_REMOTE: &str = "Für VPN oder Tor wird eine Netzverbindung für die MicroVM benötigt.";
