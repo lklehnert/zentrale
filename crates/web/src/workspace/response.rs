@@ -96,16 +96,44 @@ enum Target {
 
 type Notes<'a> = (&'a HashMap<Rc<str>, usize>, &'a ScrollHandle);
 
+// Each level reserves a 16px marker and an 8px gap.
+const LIST_GUTTER: f32 = 24.;
+
+fn list_indent(depth: usize) -> f32 {
+    if depth == 0 {
+        0.
+    } else {
+        6. + depth as f32 * LIST_GUTTER
+    }
+}
+
+fn list_marker(text: String, height: Pixels) -> gpui_kit::Div {
+    div()
+        .min_w(px(16.))
+        .flex_shrink_0()
+        .text_right()
+        .text_sm()
+        .line_height(height)
+        .text_color(color(MUTED))
+        .child(text)
+}
+
+fn has_math(block: &Block) -> bool {
+    block.spans.iter().any(|(_, style)| style.math.is_some())
+}
+
 fn inline(
     block: &Block,
     confirmed: bool,
     notes: Option<Notes<'_>>,
     hitbox: Option<SelectionHitbox>,
 ) -> gpui_kit::AnyElement {
-    if block.spans.iter().any(|(_, s)| s.math.is_some()) {
+    if has_math(block) {
         return math::Paragraph {
             text: block.text.clone(),
             spans: block.spans.clone(),
+            marker: block.list_marker.clone(),
+            indent: list_indent(block.list_depth),
             confirmed,
             hitbox,
         }
@@ -165,11 +193,7 @@ fn inline_run(block: &Block, confirmed: bool, notes: Option<Notes<'_>>) -> Selec
     let styled = StyledText::new(text.clone())
         .with_highlights(spans)
         .with_font_family_overrides(fonts);
-    let id = if block.spans.iter().any(|(_, style)| style.math.is_some()) {
-        "math-text"
-    } else {
-        "text"
-    };
+    let id = if has_math(block) { "math-text" } else { "text" };
     let mut run = SelectableRun::new(id, text, styled);
     run.element = run.element.on_click(ranges, move |i, window, cx| {
         if !TextSelection::has_selection(window, cx) {
@@ -568,18 +592,15 @@ fn render_prose<'a>(
         }
         previous_list = in_list;
         if in_list {
-            layout = layout
-                .ml(px(6. + (b.list_depth - 1) as f32 * 24.))
-                .gap_2()
-                .child(
-                    div()
-                        .min_w(px(16.))
-                        .flex_shrink_0()
-                        .text_right()
-                        .text_sm()
-                        .text_color(color(MUTED))
-                        .child(b.list_marker.clone().unwrap_or_default()),
-                );
+            layout = layout.ml(px(list_indent(b.list_depth) - LIST_GUTTER));
+            // A math paragraph lays out its own marker once the formula
+            // metrics are available. Continuations still reserve the gutter.
+            if b.list_marker.is_none() || !has_math(b) {
+                layout = layout.gap_2().child(list_marker(
+                    b.list_marker.clone().unwrap_or_default(),
+                    px(24.),
+                ));
+            }
         }
         let mut row = div().id("block").flex_1().min_w_0();
         if b.rule {

@@ -10,6 +10,8 @@ use std::ops::Range;
 pub(super) struct Paragraph {
     pub text: String,
     pub spans: Vec<(Range<usize>, Style)>,
+    pub marker: Option<String>,
+    pub indent: f32,
     pub confirmed: bool,
     pub hitbox: Option<SelectionHitbox>,
 }
@@ -33,6 +35,7 @@ impl RenderOnce for Paragraph {
         // the opposite sign for descent from the laid-out glyphs.
         let baseline = (word.ascent - word.descent).as_f32() / 2.;
         let mut height = style.line_height_in_pixels(window.rem_size()).as_f32();
+        let available = (window.viewport_size().width.as_f32() - 48. - self.indent).max(40.);
         let mut block = Block::default();
         let mut equations = Vec::new();
         let mut display = false;
@@ -52,9 +55,7 @@ impl RenderOnce for Paragraph {
                     display = math.display;
                     let mut raster = image.clone();
                     if !display {
-                        let scale = (size.as_f32() / 16.).min(
-                            (window.viewport_size().width.as_f32() - 48.).max(40.) / raster.width,
-                        );
+                        let scale = (size.as_f32() / 16.).min(available / raster.width);
                         raster.width *= scale;
                         raster.height *= scale;
                     }
@@ -92,8 +93,9 @@ impl RenderOnce for Paragraph {
         let mut run = inline_run(&block, self.confirmed, None);
         run.formulas = equations;
         run.selection_hitbox = self.hitbox;
-        let line = div().line_height(px(height.ceil())).child(run);
-        if display {
+        let height = px(height.ceil());
+        let line = div().line_height(height).child(run);
+        let content = if display {
             div()
                 .id("equation")
                 .w_full()
@@ -109,6 +111,18 @@ impl RenderOnce for Paragraph {
                 .into_any_element()
         } else {
             line.into_any_element()
+        };
+        if let Some(marker) = self.marker {
+            // Keep the marker level with the first line even if the
+            // paragraph wraps or a tall inline integral increases its height.
+            div()
+                .flex()
+                .gap_2()
+                .child(list_marker(marker, height))
+                .child(div().min_w_0().flex_1().child(content))
+                .into_any_element()
+        } else {
+            content
         }
     }
 }
