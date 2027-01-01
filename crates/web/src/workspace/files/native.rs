@@ -14,7 +14,7 @@ use crate::{
 };
 use gpui_kit::{
     Context, Entity, ScrollHandle, Window,
-    component::{WindowExt as _, dialog::DialogEntrance, scroll::ScrollableElement as _},
+    component::{WindowExt as _, scroll::ScrollableElement as _},
     div,
     prelude::*,
     px,
@@ -57,11 +57,10 @@ pub(super) fn open(source: Source, name: &str, kind: Preview) {
         window.open_dialog(cx, move |dialog, _, _| {
             let focus = focus.clone();
             let abort = abort.clone();
-            dialog
+            dialogs::surface(dialog)
                 .centered()
                 .title(title.clone())
                 .width(px(if kind == Preview::Gaeb { 1060. } else { 960. }))
-                .entrance(DialogEntrance::None)
                 .child(panel.clone())
                 .on_close(move |_, window, _| {
                     abort.abort();

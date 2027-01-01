@@ -263,6 +263,8 @@ pub fn close() {
     let _ = panel().remove_attribute("data-loading");
     let (was_open, was_inline) = (is_open(), inline());
     panel().set_hidden(true);
+    let _ = panel().remove_attribute("data-modal");
+    let _ = panel().remove_attribute("data-destructive");
     set_inline(false);
     let _ = panel().remove_attribute("data-positioned");
     native::reset();
@@ -383,6 +385,8 @@ impl Form {
         let _ = element("fields").remove_attribute("aria-busy");
         let controls = element("controls");
         controls.set_text_content(None);
+        let _ = controls.set_attribute("data-operation", query);
+        let _ = controls.remove_attribute("data-confirm-removal");
         let _ = controls.remove_attribute("data-command-picker");
         let _ = controls.remove_attribute("data-editor");
         let _ = controls.remove_attribute("data-page");
@@ -520,6 +524,13 @@ impl Form {
         ] {
             field.set_attribute(attr, v).unwrap();
         }
+        self
+    }
+
+    pub fn placeholder(self, name: &str, value: &str) -> Self {
+        self.control::<Element>(name)
+            .set_attribute("placeholder", value)
+            .unwrap();
         self
     }
 
@@ -859,6 +870,22 @@ impl Form {
             .unwrap()
             .class_list()
             .contains("login");
+        let _ = panel()
+            .toggle_attribute_with_force("data-modal", !login && !inline() && !in_settings());
+        let _ = panel().toggle_attribute_with_force(
+            "data-destructive",
+            matches!(
+                self.query,
+                "deleteConversation"
+                    | "deleteResource"
+                    | "deleteDomainShare"
+                    | "clearWorkspace"
+                    | "disconnectGitConnection"
+            ) || matches!(self.variables["action"].as_str(), Some("delete" | "remove"))
+                || self.variables["remove"] == true
+                || self.variables["disconnect"] == true
+                || self.controls.has_attribute("data-confirm-removal"),
+        );
         let dismiss: HtmlButtonElement = element("dismiss").unchecked_into();
         let view =
             self.query.is_empty() && self.action == label("Schließen") && self.dismiss.is_none();

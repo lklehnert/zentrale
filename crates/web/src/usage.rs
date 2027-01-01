@@ -5,33 +5,57 @@ use serde_json::Value;
 pub(crate) enum Metric {
     #[default]
     Tokens,
+    WithoutCache,
     Requests,
     Cost,
 }
 
 impl Metric {
-    pub const ALL: [Self; 3] = [Self::Tokens, Self::Requests, Self::Cost];
+    pub const ALL: [Self; 4] = [Self::Tokens, Self::WithoutCache, Self::Requests, Self::Cost];
 
     pub fn measure(self, row: &Value) -> f64 {
         let n = |k: &str| row[k].as_f64().unwrap_or_default();
         match self {
-            Self::Tokens => n("uncachedTokens") + n("cachedTokens") + n("outputTokens"),
+            // Input already includes cached context. Use the same counters as
+            // the ledger and account limits, even if a cache count is inconsistent.
+            Self::Tokens => n("inputTokens") + n("outputTokens"),
+            Self::WithoutCache => n("uncachedTokens") + n("outputTokens"),
             Self::Requests => n("requestCount"),
             Self::Cost => n("realCost"),
         }
     }
 }
 
+/// A day with unpriced calls differs both from an empty day and a
+/// day with an explicitly reported cost of zero.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct PriceCoverage {
+    calls: u64,
+    unknown: u64,
+}
+
+impl PriceCoverage {
+    pub fn include(&mut self, row: &Value) {
+        self.calls += row["requestCount"].as_u64().unwrap_or_default();
+        self.unknown += row["unknownPrices"].as_u64().unwrap_or_default();
+    }
+
+    pub fn unavailable(self) -> bool {
+        self.calls > 0 && self.unknown == self.calls
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Series {
     pub bars: Vec<Bar>,
-    pub totals: [f64; 3],
+    pub totals: [f64; Metric::ALL.len()],
 }
 
 pub(crate) struct Bar {
     pub first: String,
     pub last: String,
-    pub amounts: [f64; 3],
+    pub amounts: [f64; Metric::ALL.len()],
+    pub prices: PriceCoverage,
 }
 
 impl Series {
@@ -45,10 +69,11 @@ impl Series {
             .map(|chunk| Bar {
                 first: chunk[0].clone(),
                 last: chunk[chunk.len() - 1].clone(),
-                amounts: [0.; 3],
+                amounts: [0.; Metric::ALL.len()],
+                prices: PriceCoverage::default(),
             })
             .collect();
-        let mut totals = [0.; 3];
+        let mut totals = [0.; Metric::ALL.len()];
         for row in rows {
             let Some(day) = row["day"].as_str() else {
                 continue;
@@ -57,6 +82,7 @@ impl Series {
                 continue;
             };
             let bucket = bars.len() - 1 - (days.len() - 1 - i) / step;
+            bars[bucket].prices.include(row);
             for metric in Metric::ALL {
                 let value = metric.measure(row);
                 totals[metric as usize] += value;
@@ -99,17 +125,44 @@ mod tests {
     fn sums_models_and_users_without_double_counting_cache_or_inventing_costs() {
         let days = ["2026-12-30", "2026-12-31", "2027-01-01"].map(str::to_owned);
         let rows = [
-            json!({"day":days[2],"requestCount":1,"uncachedTokens":31,"cachedTokens":10,"outputTokens":5,"unknownPrices":1}),
+            json!({"day":days[2],"requestCount":1,"inputTokens":41,"uncachedTokens":31,"cachedTokens":10,"outputTokens":5,"unknownPrices":1}),
             json!({"day":days[0],"requestCount":2,"inputTokens":23,"uncachedTokens":20,"cachedTokens":3,"outputTokens":1,"realCost":0.001}),
-            json!({"day":days[0],"requestCount":3,"uncachedTokens":5,"realCost":0.004}),
+            json!({"day":days[0],"requestCount":3,"inputTokens":5,"uncachedTokens":5,"realCost":0.004}),
             json!({"day":"2027-01-02","requestCount":7}),
         ];
         let s = Series::new(&days, &rows);
-        assert_eq!(s.bars[0].amounts, [29., 5., 0.005]);
-        assert_eq!(s.bars[1].amounts, [0.; 3]);
-        assert_eq!(s.totals, [75., 6., 0.005]);
+        assert_eq!(s.bars[0].amounts, [29., 26., 5., 0.005]);
+        assert_eq!(s.bars[1].amounts, [0.; Metric::ALL.len()]);
+        assert_eq!(s.totals, [75., 62., 6., 0.005]);
         assert!(s.ceiling(Metric::Cost) >= 0.005);
         assert!(s.ceiling(Metric::Tokens) >= 46.);
+    }
+
+    #[test]
+    fn distinguishes_unknown_prices_from_free_calls_and_empty_days() {
+        let days = ["01", "02", "03", "04"].map(str::to_owned);
+        let rows = [
+            json!({"day":"01","requestCount":2,"unknownPrices":2}),
+            json!({"day":"02","requestCount":1,"realCost":0.0}),
+            json!({"day":"03","requestCount":2,"unknownPrices":2}),
+            json!({"day":"03","requestCount":1,"realCost":0.25}),
+        ];
+        let s = Series::new(&days, &rows);
+        assert!(s.bars[0].prices.unavailable());
+        assert!(s.bars[1..].iter().all(|bar| !bar.prices.unavailable()));
+        assert_eq!(s.totals[Metric::Cost as usize], 0.25);
+    }
+
+    #[test]
+    fn context_is_a_subset_of_input_even_for_large_totals_and_inconsistent_cache_counts() {
+        let row = json!({"inputTokens": 12_500_000_000_u64, "cachedTokens": 11_000_000_000_u64,
+            "uncachedTokens":1_500_000_000, "cacheWriteTokens":330, "outputTokens":25_000_000});
+        assert_eq!(Metric::Tokens.measure(&row), 12_525_000_000.);
+        assert_eq!(Metric::WithoutCache.measure(&row), 1_525_000_000.);
+        let invalid =
+            json!({"inputTokens":9, "cachedTokens":10, "uncachedTokens":0, "outputTokens":2});
+        assert_eq!(Metric::Tokens.measure(&invalid), 11.);
+        assert_eq!(Metric::WithoutCache.measure(&invalid), 2.);
     }
 
     #[test]
@@ -123,10 +176,16 @@ mod tests {
         assert_eq!(s.bars.len(), 13);
         assert_eq!(s.bars[0].first, "00");
         assert_eq!(s.bars[0].last, "05");
-        assert_eq!(s.bars[0].amounts[1], 6.);
+        assert_eq!(s.bars[0].amounts[Metric::Requests as usize], 6.);
         assert_eq!(s.bars[12].first, "83");
         assert_eq!(s.bars[12].last, "89");
-        assert_eq!(s.bars.iter().map(|b| b.amounts[1]).sum::<f64>(), 90.);
+        assert_eq!(
+            s.bars
+                .iter()
+                .map(|b| b.amounts[Metric::Requests as usize])
+                .sum::<f64>(),
+            90.
+        );
         assert_eq!(s.ceiling(Metric::Cost), 0.);
     }
 

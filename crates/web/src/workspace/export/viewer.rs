@@ -352,7 +352,7 @@ impl Workspace {
         dialogs::in_window(move |window, cx| {
             window.open_dialog(cx, move |dialog, window, _| {
                 let viewport = window.viewport_size();
-                dialog
+                dialogs::surface(dialog)
                     .centered()
                     .width((viewport.width - px(36.)).min(px(960.)))
                     .title(name.clone())

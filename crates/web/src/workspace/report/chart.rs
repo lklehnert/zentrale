@@ -16,12 +16,17 @@ impl Report {
     fn controls(self: &Rc<Self>, root: &Element) {
         let controls = append(root, "div", "");
         controls.set_class_name("filters");
-        for (cost, caption) in [(false, "Tokens"), (true, tr("Kosten"))] {
+        for (metric, caption) in [
+            (Metric::Tokens, tr("Tokens gesamt")),
+            (Metric::WithoutCache, tr("Ohne Cache")),
+            (Metric::Requests, tr("Aufrufe")),
+            (Metric::Cost, tr("Kosten")),
+        ] {
             let b = button(&controls, caption);
             attr(
                 &b,
                 "aria-pressed",
-                if self.cost.get() == cost {
+                if self.metric.get() == metric {
                     "true"
                 } else {
                     "false"
@@ -30,7 +35,7 @@ impl Report {
             let weak = Rc::downgrade(self);
             let click = Closure::<dyn Fn()>::new(move || {
                 if let Some(view) = weak.upgrade()
-                    && view.cost.replace(cost) != cost
+                    && view.metric.replace(metric) != metric
                 {
                     view.render();
                     view.focus("[aria-pressed=true]")
@@ -42,7 +47,7 @@ impl Report {
             field(&controls, tr("Aufschlüsselung"), "select").unchecked_into();
         for (key, label) in KEYS
             .iter()
-            .zip([tr("Benutzer"), tr("Modell"), "Provider"])
+            .zip([tr("Benutzer"), tr("Modell"), tr("Anbieter"), tr("Zweck")])
             .skip(usize::from(self.personal))
         {
             option(&group, key, label)
@@ -76,16 +81,18 @@ impl Report {
         self.controls(&root);
         let key = KEYS[self.group.get()];
         let days = self.days.borrow();
+        let mut prices = vec![PriceCoverage::default(); days.len()];
         let mut stacks = vec![HashMap::new(); days.len()];
         let mut names = HashMap::new();
         for row in items {
+            let Ok(i) = days.binary_search_by(|s| s.as_str().cmp(text(row, "day"))) else {
+                continue;
+            };
+            prices[i].include(row);
             let amount = self.measure(row);
             if amount <= 0. {
                 continue;
             }
-            let Ok(i) = days.binary_search_by(|s| s.as_str().cmp(text(row, "day"))) else {
-                continue;
-            };
             let id = text(row, key);
             *stacks[i].entry(id).or_insert(0.) += amount;
             names.entry(id).or_insert_with(|| name(data, key, id));
@@ -115,7 +122,7 @@ impl Report {
             .iter()
             .map(|s| s.values().sum::<f64>())
             .fold(0., f64::max);
-        let fmt = if self.cost.get() {
+        let fmt = if self.metric.get() == Metric::Cost {
             &self.usd
         } else {
             &self.number
@@ -133,7 +140,11 @@ impl Report {
             }
             let b = button(&bars, "");
             attr(&b, "data-usage-day", day);
-            let total = format(fmt, values.values().sum());
+            let total = if self.metric.get() == Metric::Cost && prices[i].unavailable() {
+                tr("Preis unbekannt").to_owned()
+            } else {
+                format(fmt, values.values().sum())
+            };
             let mut label = format!("{day}: {total}");
             let mut segments = Vec::new();
             for (j, (id, caption)) in series.iter().enumerate() {

@@ -5,7 +5,7 @@ use forms::{rows, text};
 use gpui_kit::component::{
     WindowExt as _,
     command::{Command, CommandItem, CommandState},
-    dialog::{DialogEntrance, DialogId},
+    dialog::DialogId,
 };
 use std::cell::{Cell, RefCell};
 use web_sys::{
@@ -208,6 +208,11 @@ pub(super) fn open(actions: Value, include_chats: bool, run: impl Fn(String) + '
                         async move { run(target) }
                     });
                 });
+            let hint_width = if window.viewport_size().width < px(560.) {
+                100.
+            } else {
+                224.
+            };
             for (_, row) in matches {
                 let (title, hint) = (row.title.clone(), row.hint.clone());
                 palette =
@@ -222,8 +227,12 @@ pub(super) fn open(actions: Value, include_chats: bool, run: impl Fn(String) + '
                             .when(!hint.is_empty(), |row| {
                                 row.child(
                                     div()
-                                        .max_w(px(160.))
+                                        .max_w(px(hint_width))
                                         .truncate()
+                                        .px_2()
+                                        .py(px(2.))
+                                        .rounded_md()
+                                        .bg(color(CODE))
                                         .text_xs()
                                         .text_color(color(MUTED))
                                         .child(hint.clone()),
@@ -234,15 +243,19 @@ pub(super) fn open(actions: Value, include_chats: bool, run: impl Fn(String) + '
             if initial_focus.replace(false) {
                 state.update(cx, |state, cx| state.focus(window, cx));
             }
-            dialog
-                .title(tr(if include_chats {
-                    "Befehlspalette"
-                } else {
-                    "Einstellungen"
-                }))
-                .width(px(620.))
-                .entrance(DialogEntrance::None)
-                .close_button(false)
+            dialogs::surface(dialog)
+                .title(dialogs::heading(
+                    tr(if include_chats {
+                        "Befehlspalette"
+                    } else {
+                        "Einstellungen"
+                    })
+                    .to_owned(),
+                    Glyph::Search,
+                    false,
+                ))
+                .width(px(668.))
+                .close_button(true)
                 .child(palette)
                 .when(!problem.borrow().is_empty(), |dialog| {
                     dialog.child(

@@ -294,6 +294,127 @@
 #panel .panel-choices > label:has(input:checked) > span { color: var(--primary); }
 #panel .panel-choices small { display: block; color: var(--muted); font-size: .8125rem; font-weight: 400; }
 
+/* Only floating forms use this spacing. Inline pickers, settings and login
+   have their own layout. The GPUI dialog keeps its actions outside the scroller. */
+#panel[data-modal] {
+  --control-height: 42px;
+  --control-radius: 9px;
+  --input-edge: color-mix(in srgb, var(--muted) 24%, var(--border));
+}
+#panel[data-modal] #panel-body {
+  scrollbar-width: thin;
+  scroll-padding: 8px;
+}
+#panel[data-modal] #controls > :is(label, p, .panel-choices) {
+  margin-block: 0;
+  min-width: 0;
+}
+#panel[data-modal] #controls > :where(label, p, .panel-choices, button):not(:first-child) {
+  margin-block-start: 15px;
+}
+#panel[data-modal] #controls > label + p:not(:first-child) {
+  margin-block-start: 7px;
+  font-size: .8125rem;
+}
+#panel[data-modal] #controls > label { font-weight: 600; }
+#panel[data-modal] #controls :is(input:not([type="checkbox"], [type="radio"]), select, textarea):not(.pool-config-editor *) {
+  margin-top: 6px;
+  padding: 9px 12px;
+  border-color: var(--input-edge);
+  font-size: .9375rem;
+}
+#panel[data-modal] #controls :is(input, select, textarea):not(.pool-config-editor *, :disabled):hover {
+  border-color: var(--panel-accent-edge);
+}
+#panel[data-modal] #controls :is(input:not([type="radio"], [type="checkbox"]), select, textarea):not(.pool-config-editor *):focus {
+  outline: 0;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--panel-selected);
+}
+#panel[data-modal] #controls [aria-invalid="true"]:not(.pool-config-editor *) {
+  border-color: var(--panel-danger);
+}
+#panel[data-modal] #controls > button {
+  max-width: 100%;
+  padding: 8px 14px;
+  font-weight: 550;
+}
+#panel[data-modal] .panel-choices > label,
+#panel[data-modal] #controls[data-operation="savePoolConfiguration"] > label:has(> input[type="checkbox"]):not([hidden]) {
+  padding: 12px 14px;
+  gap: 12px;
+  border-radius: 11px;
+}
+#panel[data-modal] #controls[data-operation="savePoolConfiguration"] > p:not(:first-child) {
+  font-size: .875rem;
+  color: var(--foreground);
+  font-weight: 600;
+  margin-top: 16px;
+}
+#panel[data-modal] #controls > label:has(> input[name="members"]):not(:first-child) {
+  margin-block-start: 6px;
+  border: 1px solid var(--border);
+}
+#panel[data-modal] #controls > label:has(> input[name="members"]):hover {
+  background: var(--panel-hover);
+}
+#panel[data-modal] #controls > label:has(> input[name="members"]:checked) {
+  color: var(--primary);
+  background: var(--panel-selected);
+  border-color: var(--panel-accent-edge);
+}
+#panel[data-modal] .panel-choices > label:has(input:focus-visible) {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--panel-selected);
+}
+#panel[data-modal] .panel-choices input[type="radio"]:focus-visible {
+  outline: 2px solid transparent;
+}
+#panel[data-modal] .panel-choices small { margin-top: 2px; }
+#panel[data-modal] #controls[data-operation="savePersonalProvider"] > p:first-child {
+  padding: 10px 12px;
+  font-size: .875rem;
+  color: var(--foreground);
+  background: var(--panel-hover);
+  border-radius: var(--control-radius);
+}
+#panel[data-destructive] #controls > p:first-child {
+  color: var(--foreground);
+  font-size: .9375rem;
+}
+/* Keep related fields in source order for tabbing and narrow screens. */
+#panel[data-modal] #controls:has(input[name="appendMachine.id"]) {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(88px, 1fr);
+  column-gap: 14px;
+}
+#panel[data-modal] #controls:has(input[name="appendMachine.id"]) > * {
+  grid-column: 1 / -1;
+}
+#panel[data-modal] #controls > label:has(> input:is([name="appendMachine.user"], [name="appendMachine.port"])) {
+  grid-column: auto;
+}
+@media (min-width: 560px) {
+  #panel[data-modal] #controls[data-operation="configureGitConnection"] .panel-choices,
+  #panel[data-modal] #controls:has(input:is([name="appendMachine.id"], [name="pool.id"])) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 14px;
+  }
+  #panel[data-modal] #controls:has(input[name="pool.id"]) > * { grid-column: 1 / -1; }
+  #panel[data-modal] #controls > label:has(> input:is(
+    [name="appendMachine.id"], [name="appendMachine.name"], [name="pool.id"], [name="pool.name"]
+  )) {
+    grid-column: auto;
+    margin-block-start: 0;
+  }
+}
+@media (max-width: 559px) {
+  #panel[data-modal] #controls :is(input:not([type="checkbox"], [type="radio"]), select, textarea):not(.pool-config-editor *) {
+    font-size: 1rem;
+  }
+}
+
 #panel .preview {
   display: block;
   width: 100%;
@@ -421,11 +542,39 @@
 .usage-report button { cursor: pointer; }
 #panel .usage-report button[aria-pressed=true], .usage-report button[aria-pressed=true] { color: white; background: #5949cf; }
 .usage-report section, .usage-report .totals > div { padding: .65rem .75rem; border: 1px solid var(--edge); border-radius: .6rem; position: relative; }
-.usage-report .totals > div { flex: 1 1 10rem; }
-.usage-report .totals { align-items: stretch; }
-.usage-report .totals dd { font-weight: 550; font-size: 1.1rem; }
+.usage-report .totals {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: stretch;
+}
+.usage-report .totals dt { font-size: .8125rem; color: var(--muted); }
+.usage-report .totals dd { font-weight: 600; font-size: 1.05rem; }
+.usage-report > div > p { font-size: .85rem; color: var(--muted); }
+.usage-report .totals + p { color: var(--foreground); }
+.usage-report .totals ~ p + p { margin-top: 3px; }
+@container (max-width: 735px) {
+  .usage-report .totals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@container (max-width: 550px) {
+  .usage-report section .filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #panel .usage-report section .filters button { min-height: 38px; padding: 5px 6px; }
+  #panel .usage-report section .filters label {
+    display: flex;
+    align-items: center;
+    grid-column: 1 / -1;
+    gap: 12px;
+  }
+  #panel .usage-report section .filters select { flex: 1; }
+}
+@container (max-width: 360px) {
+  .usage-report .totals > div { padding: .5rem; }
+  .usage-report .totals dd { font-size: .875rem; }
+}
 .usage-report section .filters { margin-top: 0; }
-.usage-report .scroll { overflow-x: auto; }
+.usage-report .scroll { overflow-x: auto; overscroll-behavior-inline: contain; }
 .usage-report .bars { display: flex; height: 9rem; border-bottom: 1px solid var(--edge); }
 .usage-report .bars button, #panel .usage-report .bars button { display: flex; flex: 1; flex-direction: column-reverse; border: 0; padding: 0 1px; border-radius: 0; background: transparent; cursor: default; }
 .usage-report .bars button:is(:hover, :focus-visible) { outline: 2px solid currentColor; outline-offset: -2px; }
@@ -440,8 +589,16 @@
 .usage-report [role=tooltip] dl { display: grid; gap: .3rem .9rem; grid-template-columns: minmax(0,1fr) auto; margin-block: .35rem; overflow-wrap: anywhere; }
 .usage-report [role=tooltip] dd { text-align: right; }
 .usage-report table { border-collapse: collapse; width: 100%; }
-.usage-report th { white-space: nowrap; }
-.usage-report :is(th,td) { text-align: left; padding: .6rem .45rem; border-bottom: 1px solid var(--edge); }
+.usage-report th { overflow-wrap: normal; vertical-align: bottom; color: var(--muted); font-weight: 600; font-size: .8125rem; }
+.usage-report :is(th,td):first-child {
+  min-width: 8.5rem;
+  max-width: 10rem;
+  position: sticky;
+  inset-inline-start: 0;
+  background: var(--surface);
+  border-inline-end: 1px solid var(--border);
+}
+.usage-report :is(th,td) { text-align: left; padding: .6rem .35rem; border-bottom: 1px solid var(--edge); }
 .usage-report :is(th,td):nth-child(n+3) { text-align: right; }
 .usage-report td:nth-child(n+3) { white-space: nowrap; }
 

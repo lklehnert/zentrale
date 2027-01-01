@@ -142,8 +142,9 @@ fn memory_form(revision: u64, entry: &Value, delete: bool) -> Form {
         } else {
             tr("Speichern")
         };
-        let form =
-            Form::new(title, action, MEMORY, args).multiline("text", tr("Erinnerung"), content);
+        let form = Form::new(title, action, MEMORY, args)
+            .multiline("text", tr("Erinnerung"), content)
+            .placeholder("text", tr("Antworte mir auf Deutsch."));
         form.control::<web_sys::Element>("text")
             .set_attribute("required", "")
             .unwrap();

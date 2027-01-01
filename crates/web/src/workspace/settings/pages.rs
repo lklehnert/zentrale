@@ -142,16 +142,16 @@ impl Workspace {
     pub(super) fn settings_page(
         &self,
         route: SettingsRoute,
-        narrow: bool,
+        available: f32,
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
         match route.selected() {
             General => self.general(route, cx),
-            Models => self.preferences.models(route, narrow, cx),
+            Models => self.preferences.models(route, available < 460., cx),
             Work => self.preferences.work(route, cx),
             Git | Connections => self.preferences.connections(route, cx),
             Rules => self.preferences.rules(route, cx),
-            Usage => self.preferences.usage(route, narrow, cx),
+            Usage => self.preferences.usage(route, available < 660., cx),
             Accounts => unreachable!(),
         }
     }

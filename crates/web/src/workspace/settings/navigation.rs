@@ -37,8 +37,10 @@ impl Area {
             Models => {
                 "Deine Auswahl gilt für neue reguläre Chats. Bestehende Chats behalten ihr Modell."
             }
-            Usage if global => "Anfragen, Tokens und bekannte Kosten aller Konten.",
-            Usage => "Deine Anfragen, Tokens und bekannten Kosten.",
+            Usage if global => {
+                "Verbrauch aller Konten. Jeder Modellaufruf zählt den mitgesendeten Verlauf mit."
+            }
+            Usage => "Bei jedem Modellaufruf zählt auch der mitgesendete Chatverlauf.",
             Work if global => "Gemeinsame Maschinen, Pools und Python-Pakete für neue MicroVMs.",
             Work => "Deine Maschinen, Pools und die Dateien deiner Chats.",
             Git => "Deine Identität für Commits und der Zugriff auf Repositories.",
@@ -589,8 +591,7 @@ impl Workspace {
             )
             .into_any_element()
         } else {
-            self.settings_page(route, available < 460., cx)
-                .into_any_element()
+            self.settings_page(route, available, cx).into_any_element()
         };
         shell
             .child(

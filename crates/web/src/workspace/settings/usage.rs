@@ -9,6 +9,7 @@ pub(super) struct Chart {
     series: Series,
     labels: Vec<String>,
     metric: Metric,
+    no_prices: bool,
     selected: usize,
     preview: Option<usize>,
 }
@@ -23,6 +24,7 @@ impl Chart {
 
     pub fn update(&mut self, items: &[Value]) {
         self.series = Series::new(&self.days, items);
+        self.no_prices = report::no_prices(items);
         let short = report::short_dates();
         let date = |day: &str| report::format(&short, Date::parse(day));
         self.labels = self
@@ -46,12 +48,20 @@ impl Chart {
     }
 
     fn metrics(&self, narrow: bool, cx: &mut Context<Workspace>) -> Div {
-        let compact = report::formatter(r#"{"notation":"compact","maximumFractionDigits":1}"#);
+        let compact = report::formatter(r#"{"notation":"compact","maximumSignificantDigits":3}"#);
         let currency = report::formatter(
             r#"{"style":"currency","currency":"USD","maximumSignificantDigits":5}"#,
         );
+        let value_size = if narrow {
+            16.
+        } else if self.series.totals[Metric::Tokens as usize] >= 1_000_000_000. {
+            17.
+        } else {
+            20.
+        };
         div()
             .flex()
+            .flex_wrap()
             .gap_1()
             .py_3()
             .children(Metric::ALL.map(|metric| {
@@ -60,8 +70,14 @@ impl Chart {
                 let name = label(metric);
                 let total = self.series.totals[metric as usize];
                 let exact = report::format(&number, total);
-                let description = format!("{name} · {exact}");
-                let value = if narrow && exact.chars().count() > 8 {
+                let description = if metric == Metric::Cost && self.no_prices {
+                    tr("Keine Preisangaben für diesen Zeitraum.").to_owned()
+                } else {
+                    format!("{name} · {exact}")
+                };
+                let value = if metric == Metric::Cost && self.no_prices {
+                    "–".to_owned()
+                } else if exact.chars().count() > if narrow { 11 } else { 14 } {
                     if metric == Metric::Cost {
                         report::format(&currency, total)
                     } else {
@@ -75,9 +91,9 @@ impl Chart {
                 })
                 .ghost()
                 .flex_1()
-                .min_w_0()
+                .min_w(gpui_kit::relative(if narrow { 0.45 } else { 0.2 }))
                 .h(px(if narrow { 62. } else { 76. }))
-                .px(px(if narrow { 4. } else { 12. }))
+                .px(px(if narrow { 6. } else { 9. }))
                 .rounded_lg()
                 .justify_start()
                 .selected(active)
@@ -99,7 +115,7 @@ impl Chart {
                         )
                         .child(
                             div()
-                                .text_size(px(if narrow { 16. } else { 22. }))
+                                .text_size(px(value_size))
                                 .truncate()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(color(if active { ACCENT } else { INK }))
@@ -115,13 +131,15 @@ impl Chart {
         if ceiling == 0. {
             return note(match metric {
                 Metric::Tokens => tr("Keine Tokens gemeldet."),
+                Metric::WithoutCache => tr("Keine Tokens außerhalb des Caches."),
                 Metric::Requests => tr("Keine Anfragen gemeldet."),
+                Metric::Cost if self.no_prices => tr("Keine Preisangaben für diesen Zeitraum."),
                 Metric::Cost => tr("Keine berechenbaren Kosten in diesem Zeitraum."),
             });
         }
         let bars = &self.series.bars;
         let height = if narrow { 132. } else { 160. };
-        let gutter = if narrow { 56. } else { 74. };
+        let gutter = if narrow { 70. } else { 78. };
         let current = self
             .preview
             .filter(|&i| i < bars.len())
@@ -139,6 +157,7 @@ impl Chart {
                     .child(
                         div()
                             .w(px(gutter - 8.))
+                            .whitespace_nowrap()
                             .text_right()
                             .line_height(px(16.))
                             .text_xs()
@@ -149,11 +168,15 @@ impl Chart {
             }));
         let number = formatter(metric);
         let last = bars.len() - 1;
-        let caption = format!(
-            "{}  ·  {}",
-            self.labels[current],
-            report::format(&number, bars[current].amounts[metric as usize])
-        );
+        let amount = |i: usize| {
+            let bar = &bars[i];
+            if metric == Metric::Cost && bar.prices.unavailable() {
+                tr("Preis unbekannt").to_owned()
+            } else {
+                report::format(&number, bar.amounts[metric as usize])
+            }
+        };
+        let caption = format!("{}  ·  {}", self.labels[current], amount(current));
         let mut columns = div()
             .id("usage-plot")
             .tab_index(0)
@@ -177,7 +200,7 @@ impl Chart {
             .items_end();
         for (i, bar) in bars.iter().enumerate() {
             let value = bar.amounts[metric as usize];
-            let hint = format!("{} · {}", self.labels[i], report::format(&number, value));
+            let hint = format!("{} · {}", self.labels[i], amount(i));
             let active = current == i;
             let bar_height = (value / ceiling) as f32 * height;
             columns = columns.child(
@@ -318,8 +341,9 @@ impl Chart {
 
 fn label(metric: Metric) -> &'static str {
     match metric {
-        Metric::Tokens => tr("Tokens"),
-        Metric::Requests => tr("Anfragen"),
+        Metric::Tokens => tr("Tokens gesamt"),
+        Metric::WithoutCache => tr("Ohne Cache"),
+        Metric::Requests => tr("Modellaufrufe"),
         Metric::Cost => tr("Bekannte Kosten"),
     }
 }
@@ -361,25 +385,24 @@ impl Preferences {
             if items.is_empty() {
                 return note(tr("Für diesen Zeitraum gibt es keine Nutzung."));
             }
-            let mut summary = stack()
+            let summary = stack()
                 .child(self.chart.metrics(narrow, cx))
-                .child(self.chart.plot(narrow, cx));
-            for (key, label) in [
-                ("unknownPrices", tr("Unbekannte Preise")),
-                ("estimatedCosts", tr("Geschätzte Kosten")),
-                ("unknownTokenCounts", tr("Unvollständige Tokenzählung")),
-            ] {
-                let total = items
-                    .iter()
-                    .map(|item| item[key].as_f64().unwrap_or_default())
-                    .sum::<f64>();
-                if total > 0. {
-                    summary = summary.child(divider()).child(
-                        row(label, "").child(report::format(&report::formatter("{}"), total)),
-                    );
-                }
+                .child(self.chart.plot(narrow, cx))
+                .child(divider());
+            let mut notes = stack()
+                .gap_1()
+                .py_3()
+                .text_sm()
+                .line_height(px(21.))
+                .text_color(color(MUTED));
+            for (i, text) in report::explain(items).into_iter().enumerate() {
+                notes = notes.child(
+                    div()
+                        .when(i == 0, |row| row.text_color(color(INK)))
+                        .child(text),
+                );
             }
-            summary
+            summary.child(notes)
         });
         page().child(
             group(
@@ -392,9 +415,12 @@ impl Preferences {
                     .child(link(route, Detail::Report, tr("Öffnen"))),
                 ),
             )
-            .child(div().text_sm().text_color(color(MUTED)).child(tr(
-                "Kalendertage in UTC. Kosten in US-Dollar, ohne unbekannte Preise.",
-            ))),
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(color(MUTED))
+                    .child(tr("Kalendertage in UTC. Kosten in US-Dollar.")),
+            ),
         )
     }
 }

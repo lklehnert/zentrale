@@ -18,7 +18,7 @@ gpui_kit::assets::icon_assets!(pub(super) ChatIcons, [
     BookOpen, Link, ChevronRight, LoaderCircle, Square, Play, Trash, ArrowLeft, Eye, Download,
     Folder, FileText, Copy, Check, Close, ChevronDown, File, FileArchive, FileBraces, FileCode,
     FileImage, FileMusic, FilePlay, FileSpreadsheet, FileType, ClipboardList, NotebookText, Presentation,
-    Activity, Brain, Monitor, Sun, Moon, ChevronLeft
+    Activity, Brain, Monitor, Sun, Moon, ChevronLeft, Info, CircleAlert
 ]);
 
 pub(super) struct ChatAssets;
@@ -66,12 +66,17 @@ pub(super) fn apply_theme(cx: &mut App) {
         c.button_primary_foreground = c.primary_foreground;
         c.button_primary_hover = c.primary_hover;
         c.button_primary_active = c.primary_active;
+        c.button_danger = color((0xb32c36, 0xffaaa5)).into();
+        c.button_danger_hover = color((0x982029, 0xffc1bb)).into();
+        c.button_danger_active = c.button_danger_hover;
+        c.button_danger_foreground = c.primary_foreground;
         c.foreground = color(INK).into();
         c.background = color(BACKGROUND).into();
         c.popover = color(SURFACE).into();
         c.popover_foreground = c.foreground;
         c.accent = color(TINT).into();
         c.accent_foreground = c.primary;
+        c.overlay = gpui_kit::hsla(0.66, 0.26, 0.12, if display.dark() { 0.64 } else { 0.38 });
         c.border = color(LINE).into();
         c.input = c.border;
         c.ring = c.primary;

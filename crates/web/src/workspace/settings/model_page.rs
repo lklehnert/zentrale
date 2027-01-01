@@ -60,7 +60,7 @@ fn choose(data: &Value, global: bool, role: &str) {
     let message = if global {
         tr("Gilt für alle Konten ohne eigene Auswahl.")
     } else {
-        tr("Deine Auswahl gilt nur für dein Konto.")
+        tr("Mit der Vorgabe übernimmst du auch künftige Änderungen der Administration.")
     };
     let field = if role == "main" {
         "defaults.main"

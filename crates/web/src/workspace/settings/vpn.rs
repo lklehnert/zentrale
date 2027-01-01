@@ -94,8 +94,11 @@ fn confirm(action: &'static str) {
         "probe" => tr("DNS-Auflösung über den aktiven Tunnel prüfen."),
         _ => warning(),
     };
-    Form::new(title(action), title(action), CHANGE, json!({}))
-        .note(info)
+    let form = Form::new(title(action), title(action), CHANGE, json!({}));
+    if action == "delete" {
+        let _ = form.controls.set_attribute("data-confirm-removal", "");
+    }
+    form.note(info)
         .on_dismiss(vpn)
         .execute(move |_, _| change(action, None), |_| vpn());
 }

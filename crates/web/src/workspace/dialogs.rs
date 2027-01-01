@@ -3,7 +3,7 @@ use gpui_kit::{
     AsyncWindowContext,
     component::{
         WindowExt as _,
-        dialog::{Cancel, DialogClose, DialogFooter},
+        dialog::{Cancel, Dialog, DialogClose, DialogEntrance, DialogFooter},
     },
 };
 use std::cell::OnceCell;
@@ -87,6 +87,50 @@ pub(super) fn dismiss() {
     });
 }
 
+/// Keep the same frame and focus contrast for browser-backed forms,
+/// the command palette and native document previews.
+pub(crate) fn surface(dialog: Dialog) -> Dialog {
+    dialog
+        .entrance(DialogEntrance::None)
+        .bg(color(SURFACE))
+        .border_color(color(LINE))
+        .rounded(px(16.))
+        .shadow_xl()
+}
+
+pub(crate) fn heading(title: String, glyph: Glyph, danger: bool) -> gpui_kit::Div {
+    let (background, foreground) = if danger {
+        ((0xffeae9, 0x502e34), (0xb72d35, 0xffa4aa))
+    } else {
+        (TINT, ACCENT)
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .child(
+            div()
+                .size(px(38.))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(11.))
+                .bg(color(background))
+                .child(icon(glyph, 20., foreground)),
+        )
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .text_size(px(18.))
+                .line_height(px(24.))
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .text_color(color(INK))
+                .child(title),
+        )
+}
+
 pub(super) fn notice(title: &str, message: &str) {
     if forms::inline() {
         return super::actions::inspect(title, message);
@@ -110,14 +154,17 @@ pub(super) fn notice(title: &str, message: &str) {
         }
         window.open_dialog(cx, move |dialog, _, _| {
             let editor = editor.clone();
-            dialog
+            surface(dialog)
                 .centered()
+                .p_5()
                 .close_button(false)
-                .title(title.clone())
+                .title(heading(title.clone(), Glyph::Info, false))
                 .child(
                     div()
-                        .text_sm()
-                        .text_color(color(MUTED))
+                        .pt_2()
+                        .text_size(px(15.))
+                        .line_height(px(23.))
+                        .text_color(color(INK))
                         .child(message.clone()),
                 )
                 .footer(

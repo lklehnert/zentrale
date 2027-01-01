@@ -40,7 +40,7 @@ pub(in crate::workspace) fn add_machine(personal: bool) {
             let query = "saveMachineConfiguration";
             let args = json!({"personal":personal,"revision":config["revision"]});
             let help = tr(
-                "Zum Verbinden wird ein geprüfter Eintrag aus known_hosts benötigt. Du kannst ihn später ergänzen.",
+                "Den geprüften Eintrag aus known_hosts kannst du vor der ersten Verbindung nachtragen.",
             );
             Form::new(tr("Maschine hinzufügen"), tr("Speichern"), query, args)
                 .field("appendMachine.id", tr("Maschinen-ID"), "text", "")
@@ -59,6 +59,11 @@ pub(in crate::workspace) fn add_machine(personal: bool) {
                     "blank",
                     "",
                 )
+                .placeholder("appendMachine.id", "dev-01")
+                .placeholder("appendMachine.name", tr("Entwicklungsserver"))
+                .placeholder("appendMachine.host", "dev.example.org")
+                .placeholder("appendMachine.user", "alex")
+                .placeholder("appendMachine.known_hosts", "dev.example.org ssh-ed25519 …")
                 .note(help)
                 .prepare(|args| {
                     let machine = &mut args["appendMachine"];
@@ -86,7 +91,9 @@ pub(in crate::workspace) fn add_pool(data: &Value, personal: bool) {
     )
     .field("pool.id", tr("Pool-ID"), "text", "")
     .field("pool.name", tr("Anzeigename (optional)"), "blank", "")
-    .note(tr("Maschinen"))
+    .placeholder("pool.id", "build")
+    .placeholder("pool.name", "Build-Pool")
+    .note(tr("Maschinen auswählen"))
     .checks("members", options, &[])
     .prepare(|args| {
         if rows(args, "members").is_empty() {

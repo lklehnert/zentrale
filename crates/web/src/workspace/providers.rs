@@ -58,10 +58,11 @@ pub(super) fn personal() {
 
 pub(super) fn personal_key(config: &Value) {
     let args = json!({"providerId":config["providerId"],"destination":config["destination"]});
-    let mut form=Form::new(text(config,"name"),tr("Speichern"),"savePersonalProvider",args.clone())
-        .note(text(config,"origin"))
-        .note(tr("Dein Schlüssel gilt für reguläre Chats, Nebenfragen und Modellwerkzeuge dieses Anbieters. Private Chats verwenden den globalen Zugang."))
-        .field("key",tr("API-Schlüssel"),"password","");
+    let mut form = Form::new(tr("Eigener API-Schlüssel"),tr("Speichern"),"savePersonalProvider",args.clone())
+        .note(&format!("{} · {}",text(config,"name"),text(config,"origin")))
+        .field("key",tr("API-Schlüssel"),"password","")
+        .placeholder("key",tr("Schlüssel einfügen"))
+        .note(tr("Gilt für reguläre Chats, Nebenfragen und Modellwerkzeuge. Private Chats nutzen weiterhin den globalen Zugang."));
     form.control::<web_sys::HtmlInputElement>("key")
         .set_autocomplete("off");
     if config["hasKey"] == true {
@@ -74,6 +75,7 @@ pub(super) fn personal_key(config: &Value) {
                 "savePersonalProvider",
                 vars,
             )
+            .note(tr("Dein gespeicherter API-Schlüssel wird entfernt. Künftig nutzt du für diesen Anbieter wieder den gemeinsamen Zugang."))
             .show(|_| return_to_list(true))
         });
     }

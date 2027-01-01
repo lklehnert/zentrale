@@ -3,7 +3,7 @@
 use super::{element, in_settings, inline, is_open, loading, panel};
 use crate::appearance::kit_button;
 use crate::browser::window;
-use crate::workspace::dialogs::{in_window, restore_focus};
+use crate::workspace::dialogs::{self, in_window, restore_focus};
 use gpui_kit::{
     App, Bounds, FontWeight, Pixels, SharedString, Window,
     assets::IconName,
@@ -11,7 +11,7 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Disableable as _, Icon, Sizable as _, WindowExt as _,
         button::ButtonVariants as _,
-        dialog::{Dialog, DialogEntrance, DialogFooter, DialogId},
+        dialog::{Dialog, DialogFooter, DialogId},
         switch::Switch,
     },
     div,
@@ -69,8 +69,12 @@ fn focus_initial() {
     {
         return;
     }
+    if panel().has_attribute("data-destructive") && !control("dismiss").hidden() {
+        let _ = control("dismiss").focus();
+        return;
+    }
     let inputs = panel()
-        .query_selector_all("#controls :is(input,textarea,select):not([disabled],[hidden])")
+        .query_selector_all("#controls :is(input,textarea,select):not([disabled],[hidden],[type=radio]:not(:checked))")
         .unwrap();
     let first = (0..inputs.length())
         .filter_map(|index| inputs.item(index))
@@ -129,6 +133,7 @@ pub(super) fn mount() {
     config.set_attribute_filter(&web_sys::js_sys::Array::from_iter(
         [
             "hidden",
+            "open",
             "disabled",
             "aria-busy",
             "aria-checked",
@@ -231,7 +236,9 @@ fn action(id: &'static str) -> impl IntoElement {
         .unwrap_or_else(|| label.clone());
     let checked = control.get_attribute("aria-checked");
     let primary = id == "apply";
-    let secondary = id == "dismiss" && in_settings();
+    let modal = panel().has_attribute("data-modal");
+    let danger = primary && panel().has_attribute("data-destructive");
+    let secondary = id == "dismiss" && (in_settings() || modal);
     let busy = primary && element("fields").has_attribute("aria-busy");
     let disabled = control.disabled();
     let node = control.clone();
@@ -247,7 +254,9 @@ fn action(id: &'static str) -> impl IntoElement {
     } else {
         kit_button(id)
             .h(px(crate::appearance::CONTROL_HEIGHT))
-            .when(primary, |b| b.primary())
+            .when(modal, |b| b.h(px(40.)).rounded_lg().px_3())
+            .when(primary && !danger, |b| b.primary())
+            .when(danger, |b| b.danger())
             .when(secondary, |b| b.outline())
             .when(!primary && !secondary, |b| b.ghost())
             .when(id == "close-panel", |b| {
@@ -520,6 +529,45 @@ fn view(dialog: Dialog, window: &mut Window, cx: &mut App) -> Dialog {
         return dialog;
     }
     let host = panel();
+    let danger = host.has_attribute("data-destructive");
+    let controls = element("controls");
+    let op = controls.get_attribute("data-operation").unwrap_or_default();
+    let glyph = if danger {
+        IconName::Trash
+    } else if !element("problem")
+        .text_content()
+        .unwrap_or_default()
+        .is_empty()
+    {
+        IconName::CircleAlert
+    } else {
+        match op.as_str() {
+            "saveMachineConfiguration" | "testMachine" => IconName::Server,
+            "savePoolConfiguration" | "setModelPresetPolicy" | "setPersonalModelDefaults" => {
+                IconName::Layers
+            }
+            "updateShortChatMemory" => IconName::Brain,
+            "saveModelServer" | "beginChatGptLogin" => IconName::Link,
+            "savePersonalProvider" => IconName::Key,
+            "configureGitConnection" => IconName::GitFork,
+            "saveUser" => IconName::User,
+            _ if controls
+                .query_selector("input[type=password]")
+                .unwrap()
+                .is_some() =>
+            {
+                IconName::Lock
+            }
+            _ if controls
+                .query_selector("select, input, textarea")
+                .unwrap()
+                .is_some() =>
+            {
+                IconName::Pencil
+            }
+            _ => IconName::Info,
+        }
+    };
     let width = if host
         .query_selector(".pool-config-editor")
         .unwrap()
@@ -533,13 +581,15 @@ fn view(dialog: Dialog, window: &mut Window, cx: &mut App) -> Dialog {
     {
         1440.
     } else if host
-        .query_selector("select[size], fieldset[data-page]")
+        .query_selector("select[size], fieldset[data-page], input[name='appendMachine.id']")
         .unwrap()
         .is_some()
     {
-        608.
+        624.
+    } else if danger {
+        476.
     } else {
-        512.
+        544.
     };
     let margin = cx.theme().spacing_tokens().lg;
     let width = px(width).min((window.viewport_size().width - margin * 2.).max(px(64.)));
@@ -549,18 +599,26 @@ fn view(dialog: Dialog, window: &mut Window, cx: &mut App) -> Dialog {
     let dismiss = !control("dismiss").hidden();
     let apply = !control("apply").hidden();
     let footer = previous || dismiss || apply;
-    let room = (viewport.size.height - px(if footer { 148. } else { 100. })).max(px(40.));
+    let padding = if width < px(440.) { px(14.) } else { px(21.) };
+    let room =
+        (viewport.size.height - margin * 2. - padding * 2. - px(if footer { 132. } else { 68. }))
+            .max(px(40.));
     let title = element("heading").text_content().unwrap_or_default();
     let title = div()
         .flex()
         .gap_3()
         .items_center()
-        .child(div().min_w_0().flex_1().child(title))
+        .child(
+            div()
+                .min_w_0()
+                .flex_1()
+                .child(dialogs::heading(title, glyph, danger)),
+        )
         .when(close, |row| row.child(action("close-panel")));
-    dialog
+    dialogs::surface(dialog)
+        .p(padding)
         .title(title)
         .width(width)
-        .entrance(DialogEntrance::None)
         .when(viewport.size.height < window.viewport_size().height, |d| {
             d.margin_top(viewport.origin.y + px(12.))
         })
@@ -574,10 +632,15 @@ fn view(dialog: Dialog, window: &mut Window, cx: &mut App) -> Dialog {
             super::cancel();
             false
         })
-        .child(body(width - px(34.), Some(room)))
+        .child(body(width - padding * 2. - px(2.), Some(room)))
         .when(footer, |d| {
             d.footer(
                 DialogFooter::new()
+                    .flex_wrap()
+                    .items_center()
+                    .border_t_1()
+                    .border_color(crate::workspace::color(crate::appearance::LINE))
+                    .pt_3()
                     .when(previous, |row| {
                         row.child(action("previous")).child(div().flex_1())
                     })

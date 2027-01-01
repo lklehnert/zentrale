@@ -8,14 +8,13 @@ const PROBE: &str = "testMachine";
 
 pub(super) fn remove_pool(v: &Value) {
     Form::new(
-        tr("Eintrag löschen?"),
+        tr("Pool löschen?"),
         tr("Endgültig löschen"),
         "deleteResource",
         json!({"kind":"pool","id":v["id"]}),
     )
     .note(text(v, "name"))
-    .note(tr("Der Pool wird aus den betroffenen Unterhaltungen entfernt."))
-    .note(tr("Laufende betroffene Unterhaltungen werden angehalten. Arbeitsverzeichnisse bleiben erhalten."))
+    .note(tr("Der Pool wird aus allen betroffenen Unterhaltungen entfernt. Laufende Unterhaltungen mit diesem Pool werden angehalten. Die Arbeitsverzeichnisse bleiben erhalten."))
     .save()
 }
 

@@ -249,11 +249,27 @@ pub(super) fn choose_provider(global: bool) {
         ("Forgejo", "forgejo"),
     ]
     .map(|(name, kind)| (name.to_owned(), json!({"name":name,"kind":kind})));
-    Form::new(tr("Git-Verbindung hinzufügen"), tr("Weiter"), "", json!({}))
-        .on_dismiss(move || return_to_list(global))
-        .choose(tr("Git-Anbieter"), options, move |account| {
+    let form = Form::new(tr("Git-Verbindung hinzufügen"), tr("Weiter"), "", json!({}))
+        .on_dismiss(move || return_to_list(global));
+    if forms::in_settings() || forms::inline() {
+        form.choose(tr("Git-Anbieter"), options, move |account| {
             provider_form(account, global)
         });
+        return;
+    }
+    let _ = form
+        .controls
+        .set_attribute("data-operation", "configureGitConnection");
+    form.radio_choices(
+        "selection",
+        tr("Git-Anbieter"),
+        options
+            .into_iter()
+            .map(|(name, value)| (name, String::new(), value))
+            .collect(),
+        &Value::Null,
+    )
+    .show(move |mut data| provider_form(data["selection"].take(), global));
 }
 
 pub(super) fn provider_form(account: Value, global: bool) {

@@ -3,6 +3,7 @@
 mod chart;
 use super::*;
 use crate::forms::{append, rows, text};
+use crate::usage::{Metric, PriceCoverage};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use web_sys::{
@@ -54,7 +55,21 @@ fn options(input: &str) -> web_sys::js_sys::Object {
     JSON::parse(input).unwrap().unchecked_into()
 }
 fn name<'a>(data: &'a Value, group: &str, id: &'a str) -> &'a str {
+    if id.is_empty() {
+        return tr("Nicht gemeldet");
+    }
     let key = match group {
+        "purpose" => {
+            return match id {
+                "chat" => "Chat",
+                "main" => tr("Hauptagent"),
+                "approval" => tr("Freigabeprüfungen"),
+                "goal_review" => tr("Zielprüfung"),
+                "side" => tr("Nebenfrage"),
+                "humanizer" => "Humanizer",
+                _ => id,
+            };
+        }
         "userId" => "users",
         "providerId" => "modelProviders",
         _ => return id,
@@ -70,6 +85,60 @@ fn name<'a>(data: &'a Value, group: &str, id: &'a str) -> &'a str {
         .unwrap_or(id)
 }
 
+pub(super) fn no_prices<'a>(items: impl IntoIterator<Item = &'a Value>) -> bool {
+    let mut prices = PriceCoverage::default();
+    for row in items {
+        prices.include(row);
+    }
+    prices.unavailable()
+}
+
+/// Explain the same counters on both pages. Prices only cover calls
+/// for which the provider or the configured tariff supplied a cost.
+pub(super) fn explain(items: &[Value]) -> Vec<String> {
+    use crate::translation::fill;
+    let numbers = formatter("{}");
+    let sum = |key| items.iter().map(|item| number(item, key)).sum::<f64>();
+    let fmt = |v| format(&numbers, v);
+    let input = sum("inputTokens");
+    let cached = input - sum("uncachedTokens");
+    let output = sum("outputTokens");
+    let mut breakdown = fill(tr("{} Eingabe + {} Ausgabe"), &[&fmt(input), &fmt(output)]);
+    if cached > 0. {
+        let percent = formatter(r#"{"style":"percent","maximumFractionDigits":1}"#);
+        let share = format(&percent, cached / (input + output));
+        breakdown.push_str(&fill(
+            tr(" · {} aus dem Cache ({} aller Tokens)"),
+            &[&fmt(cached), &share],
+        ));
+    }
+    let mut notes = vec![breakdown];
+    let requests = sum("requestCount");
+    let unknown = sum("unknownPrices");
+    let estimated = sum("estimatedCosts");
+    if unknown > 0. || estimated > 0. {
+        let mut prices = fill(
+            tr("Kosten für {} von {} Aufrufen bekannt"),
+            &[&fmt(requests - unknown), &fmt(requests)],
+        );
+        if estimated > 0. {
+            prices.push_str(&fill(tr(", davon {} geschätzt"), &[&fmt(estimated)]));
+        }
+        notes.push(prices);
+    }
+    let incomplete = sum("unknownTokenCounts");
+    if incomplete > 0. {
+        notes.push(fill(
+            tr("Unvollständige Tokenzählung bei {} Aufrufen"),
+            &[&fmt(incomplete)],
+        ));
+    }
+    if sum("cachedTokens") > cached {
+        notes.push(tr("Einzelne Cache-Zähler übersteigen die Eingabe. Maßgeblich ist die gemeldete Eingabe.").to_owned());
+    }
+    notes
+}
+
 struct Report {
     personal: bool,
     request: Cell<u64>,
@@ -79,7 +148,7 @@ struct Report {
     content: Element,
     days: RefCell<Vec<String>>,
     data: RefCell<Value>,
-    cost: Cell<bool>,
+    metric: Cell<Metric>,
     group: Cell<usize>,
     number: Function,
     usd: Function,
@@ -165,7 +234,7 @@ impl Report {
             content: append(&root, "div", ""),
             days: RefCell::default(),
             data: RefCell::default(),
-            cost: Cell::new(false),
+            metric: Cell::new(Metric::Tokens),
             group: Cell::new(usize::from(personal)),
             number: formatter("{}"),
             usd: formatter(r#"{"style":"currency","currency":"USD","maximumFractionDigits":6}"#),
@@ -278,18 +347,13 @@ impl Report {
     }
 
     fn measure(&self, v: &Value) -> f64 {
-        use crate::usage::Metric;
-        let metric = if self.cost.get() {
-            Metric::Cost
-        } else {
-            Metric::Tokens
-        };
-        metric.measure(v)
+        self.metric.get().measure(v)
     }
 
     fn render(self: &Rc<Self>) {
         let data = self.data.borrow();
-        let items: Vec<_> = rows(&data, "usageReport").iter().collect();
+        let entries = rows(&data, "usageReport");
+        let items: Vec<_> = entries.iter().collect();
         let host = &self.content;
         host.set_text_content(None);
         if items.is_empty() {
@@ -298,14 +362,29 @@ impl Report {
         }
         let totals = append(host, "dl", "");
         totals.set_class_name("totals");
-        for (label, key, formatting) in [
-            (tr("Anfragen"), "requestCount", &self.number),
-            (tr("Cache-Treffer (Tokens)"), "cachedTokens", &self.number),
-            (tr("Bekannte Kosten"), "realCost", &self.usd),
+        for (label, metric) in [
+            (tr("Tokens gesamt"), Metric::Tokens),
+            (tr("Ohne Cache"), Metric::WithoutCache),
+            (tr("Modellaufrufe"), Metric::Requests),
+            (tr("Bekannte Kosten"), Metric::Cost),
         ] {
+            let formatting = if metric == Metric::Cost {
+                &self.usd
+            } else {
+                &self.number
+            };
+            let value = items.iter().map(|row| metric.measure(row)).sum();
             let item = append(&totals, "div", "");
             append(&item, "dt", label);
-            append(&item, "dd", &format(formatting, sum(&items, key)));
+            let amount = if metric == Metric::Cost && no_prices(entries) {
+                "–".to_owned()
+            } else {
+                format(formatting, value)
+            };
+            append(&item, "dd", &amount);
+        }
+        for line in explain(entries) {
+            append(host, "p", &line);
         }
         for (label, value, fmt) in [
             (
@@ -316,21 +395,6 @@ impl Report {
             (
                 tr("Nicht gemeldete Cache-Zähler"),
                 sum(&items, "unknownCacheReads") + sum(&items, "unknownCacheWrites"),
-                &self.number,
-            ),
-            (
-                tr("Unbekannte Preise"),
-                sum(&items, "unknownPrices"),
-                &self.number,
-            ),
-            (
-                tr("Geschätzte Kosten"),
-                sum(&items, "estimatedCosts"),
-                &self.number,
-            ),
-            (
-                tr("Unvollständige Tokenzählung"),
-                sum(&items, "unknownTokenCounts"),
                 &self.number,
             ),
         ] {
@@ -361,10 +425,12 @@ impl Report {
         for column in [
             tr("Modell / Zweck"),
             tr("Benutzer"),
-            "Input",
+            tr("Aufrufe"),
+            tr("Tokens gesamt"),
+            tr("Eingabe ohne Cache"),
             tr("Cache gelesen"),
+            tr("Ausgabe"),
             tr("Cache geschrieben"),
-            "Output",
             tr("Kosten"),
         ] {
             attr(&append(&head, "th", column), "scope", "col")
@@ -374,19 +440,31 @@ impl Report {
             .into_iter()
             .map(|([user, model, provider, purpose], entries, _)| {
                 let n = |key| format(&self.number, sum(&entries, key));
-                let amount = if sum(&entries, "unknownPrices") == sum(&entries, "requestCount") {
+                let amount = if no_prices(entries.iter().copied()) {
                     tr("Nicht gemeldet").to_owned()
                 } else {
                     format(&self.usd, sum(&entries, "realCost"))
                 };
                 [
                     model.into(),
-                    format!("{provider}, {purpose}"),
+                    [provider, name(&data, "purpose", purpose)]
+                        .into_iter()
+                        .filter(|v| !v.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" · "),
                     name(&data, "userId", user).into(),
+                    n("requestCount"),
+                    format(
+                        &self.number,
+                        entries.iter().map(|row| Metric::Tokens.measure(row)).sum(),
+                    ),
                     n("uncachedTokens"),
-                    n("cachedTokens"),
-                    n("cacheWriteTokens"),
+                    format(
+                        &self.number,
+                        sum(&entries, "inputTokens") - sum(&entries, "uncachedTokens"),
+                    ),
                     n("outputTokens"),
+                    n("cacheWriteTokens"),
                     amount,
                 ]
             });
@@ -394,10 +472,10 @@ impl Report {
     }
 }
 
-fn page(body: &Element, mut entries: std::vec::IntoIter<[String; 8]>) {
+fn page(body: &Element, mut entries: std::vec::IntoIter<[String; 10]>) {
     for values in entries.by_ref().take(12) {
         let row = append(body, "tr", "");
-        for i in [0, 2, 3, 4, 5, 6, 7] {
+        for i in [0, 2, 3, 4, 5, 6, 7, 8, 9] {
             let cell = append(&row, "td", &values[i]);
             if i == 0 {
                 append(&cell, "small", &values[i + 1]);
