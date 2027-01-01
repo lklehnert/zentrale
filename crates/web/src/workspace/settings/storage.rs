@@ -39,7 +39,7 @@ pub(super) fn open() {
     });
 }
 
-fn machine_name(row: &Value) -> String {
+pub(super) fn machine_name(row: &Value) -> String {
     let name = forms::text(row, "machine");
     let host = forms::text(row, "host");
     if host.is_empty() {
@@ -100,7 +100,7 @@ fn display_bytes(bytes: u64) -> String {
     unreachable!()
 }
 
-fn details(row: Value) {
+pub(super) fn details(row: Value) {
     load("workspaceUsage", json!({"id":row["id"]}), move |data| {
         let usage = &data["workspaceUsage"];
         let name = forms::text(&row, "name");
@@ -117,7 +117,7 @@ fn details(row: Value) {
                     json!({"id":row["id"]}),
                 )
                 .note(tr("Alle Arbeitsdateien dieser Unterhaltung auf der ausgewählten Maschine werden gelöscht. Der Chat bleibt erhalten."))
-                .show(|_| open());
+                .show(|_| {if forms::return_to_list(){open()}});
             });
         } else {
             form = form.note(tr("Das Arbeitsverzeichnis ist leer."));

@@ -155,10 +155,10 @@ pub(crate) fn settings(run: impl FnOnce()) {
     run();
 }
 
-pub(crate) fn leave_settings() {
-    if in_settings() {
-        abandon();
-    }
+// Full-page lists (and commands outside settings) reopen after editing.
+// Overview dialogs instead refresh their underlying settings page on close.
+pub(crate) fn return_to_list() -> bool {
+    in_settings() || !crate::browser::location().starts_with("#/settings/")
 }
 
 pub(crate) fn detail(run: impl FnOnce()) {
@@ -624,6 +624,39 @@ impl Form {
             values.push(value);
         }
         self.fields.push((name, "checks", values));
+        self
+    }
+
+    /// Short single-choice lists use the same stable option indices as a select.
+    pub fn radio_choices(
+        mut self,
+        name: &'static str,
+        label: &str,
+        options: Vec<(String, String, Value)>,
+        current: &Value,
+    ) -> Self {
+        let group = append(&self.controls, "fieldset", "");
+        group.set_class_name("panel-choices");
+        append(&group, "legend", label);
+        let selected = options
+            .iter()
+            .position(|(_, _, v)| v == current)
+            .unwrap_or(0);
+        let mut values = Vec::with_capacity(options.len());
+        for (title, detail, value) in options {
+            let item = append(&group, "label", "");
+            let input: web_sys::HtmlInputElement = append(&item, "input", "").unchecked_into();
+            input.set_type("radio");
+            input.set_name(name);
+            input.set_value(&values.len().to_string());
+            input.set_checked(values.len() == selected);
+            let text = append(&item, "span", &title);
+            if !detail.is_empty() {
+                append(&text, "small", &detail);
+            }
+            values.push(value);
+        }
+        self.fields.push((name, "select", values));
         self
     }
 

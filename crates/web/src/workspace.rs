@@ -94,8 +94,7 @@ struct Workspace {
     actions_open: bool,
     history: history::Pager,
     settings_route: Option<settings::SettingsRoute>,
-    settings_access: Option<settings::access::Page>,
-    access_request: u64,
+    preferences: settings::Preferences,
     home_model: Value,
     home_network: Network,
     home_target: Option<String>,
@@ -206,7 +205,9 @@ impl Workspace {
 
     fn receive(&mut self, event: Event) -> Result<(), Box<dyn std::error::Error>> {
         match event {
-            Event::AccessLoaded(request, result) => self.load_access(request, result),
+            Event::SettingsLoaded(request, key, result) => {
+                self.preferences.receive(request, key, result)
+            }
             Event::SettingsFormClosed => {
                 if let Some(route) = self.settings_route {
                     self.settings_form_closed(route);
@@ -277,9 +278,9 @@ impl Workspace {
                 }
                 let route = Route::parse(&hash);
                 if self.settings_route.take().is_some() {
-                    forms::leave_settings();
+                    forms::abandon();
                     dialogs::dismiss();
-                    self.settings_access = None;
+                    self.preferences.clear();
                     if self.route == route {
                         self.watch();
                         return Ok(());

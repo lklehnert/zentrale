@@ -15,19 +15,23 @@ fn enable() -> &'static str {
     tr("VPN aktivieren")
 }
 
+pub(super) fn status(s: &Value) -> &'static str {
+    match text(s, "state") {
+        "active" => tr("Tunnel aktiv"),
+        "off" => tr("WireGuard deaktiviert"),
+        "legacy" => tr("Externes Profil aktiv. Zur Verwaltung den Profil-Mount entfernen."),
+        "blocked" => tr("VPN-Verbindungen sind derzeit gesperrt."),
+        _ => tr("Die VPN-Steuerung ist nicht verfügbar."),
+    }
+}
+
 pub(in crate::workspace) fn vpn() {
     load("vpnSettings", json!({}), |data| {
         let s = &data["vpnSettings"];
         let active = s["enabled"] == true;
         let stored = s["configured"] == true;
+        let status = status(s);
         let state = text(s, "state");
-        let status = match state {
-            "active" => tr("Tunnel aktiv"),
-            "off" => tr("WireGuard deaktiviert"),
-            "legacy" => tr("Externes Profil aktiv. Zur Verwaltung den Profil-Mount entfernen."),
-            "blocked" => tr("VPN-Verbindungen sind derzeit gesperrt."),
-            _ => tr("Die VPN-Steuerung ist nicht verfügbar."),
-        };
         let mut form = Form::new("WireGuard", tr("Schließen"), "", json!({}))
             .settings_page()
             .note(tr(

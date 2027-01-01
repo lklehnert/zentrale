@@ -33,7 +33,7 @@ pub fn open(personal: bool) {
     })
 }
 
-fn title(model: &Value) -> &str {
+pub(in crate::workspace) fn title(model: &Value) -> &str {
     let display = text(model, "displayName");
     if display.is_empty() {
         text(model, "modelId")
@@ -65,7 +65,7 @@ fn edit(sources: Rc<Vec<Value>>, draft: Value, personal: bool) {
     defaults.set_class_name("model-defaults");
     for (field, role, label) in [
         ("defaults.main", "main", main),
-        ("defaults.approver", "approver", "Auto-Approver"),
+        ("defaults.approver", "approver", tr("Automatische Prüfung")),
     ] {
         let current = &draft["defaults"][role];
         let empty = if personal {
@@ -182,7 +182,7 @@ fn edit(sources: Rc<Vec<Value>>, draft: Value, personal: bool) {
                 })));
             }
             let role=if action=="approver"{"approver"}else{"main"};
-            let title=if !personal{add}else if role=="main"{main}else{"Auto-Approver"};
+            let title=if !personal{add}else if role=="main"{main}else{tr("Automatische Prüfung")};
             let current=if personal{draft["defaults"][role].clone()}else{Value::Null};
             let providers=sources.iter().filter(|p|(p["personal"]==true)==personal).cloned().collect();
             Ok(Submitted::Update(Box::new(move||{

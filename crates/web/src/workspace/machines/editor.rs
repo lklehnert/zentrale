@@ -17,6 +17,97 @@ const EXAMPLE: &str = r#"machines:
     known_hosts: |
       worker.internal ssh-ed25519 AAAA…"#;
 
+// A new machine is appended to the document. For a pool the response has one key.
+fn saved_keys(data: &Value, query: &str) {
+    let saved = Form::new(
+        tr("Konfiguration gespeichert"),
+        tr("Schließen"),
+        "",
+        json!({}),
+    );
+    if let Some(key) = rows(&data[query], "keys").last() {
+        public_keys(&saved.controls, std::slice::from_ref(key));
+    }
+    saved.save();
+}
+
+pub(in crate::workspace) fn add_machine(personal: bool) {
+    load(
+        "machineConfiguration",
+        json!({"personal":personal}),
+        move |data| {
+            let config = &data["machineConfiguration"];
+            let query = "saveMachineConfiguration";
+            let args = json!({"personal":personal,"revision":config["revision"]});
+            let help = tr(
+                "Zum Verbinden wird ein geprüfter Eintrag aus known_hosts benötigt. Du kannst ihn später ergänzen.",
+            );
+            Form::new(tr("Maschine hinzufügen"), tr("Speichern"), query, args)
+                .field("appendMachine.id", tr("Maschinen-ID"), "text", "")
+                .field(
+                    "appendMachine.name",
+                    tr("Anzeigename (optional)"),
+                    "blank",
+                    "",
+                )
+                .field("appendMachine.host", tr("Host oder IP-Adresse"), "text", "")
+                .field("appendMachine.user", tr("SSH-Benutzer"), "text", "")
+                .field("appendMachine.port", tr("SSH-Port"), "number", "22")
+                .field(
+                    "appendMachine.known_hosts",
+                    tr("Geprüfter Hostschlüssel (optional)"),
+                    "blank",
+                    "",
+                )
+                .note(help)
+                .prepare(|args| {
+                    let machine = &mut args["appendMachine"];
+                    if text(machine, "name").is_empty() {
+                        machine["name"] = machine["id"].clone();
+                    }
+                    Ok(())
+                })
+                .show(move |data| saved_keys(&data, query));
+        },
+    );
+}
+
+pub(in crate::workspace) fn add_pool(data: &Value, personal: bool) {
+    let options = rows(data, "machines")
+        .iter()
+        .filter(|machine| machine["jumpHostOnly"] != true)
+        .map(|machine| (text(machine, "name").to_owned(), machine["id"].clone()));
+    let query = "savePoolConfiguration";
+    Form::new(
+        tr("Pool hinzufügen"),
+        tr("Speichern"),
+        query,
+        json!({"personal":personal}),
+    )
+    .field("pool.id", tr("Pool-ID"), "text", "")
+    .field("pool.name", tr("Anzeigename (optional)"), "blank", "")
+    .note(tr("Maschinen"))
+    .checks("members", options, &[])
+    .prepare(|args| {
+        if rows(args, "members").is_empty() {
+            return Err(tr("Für einen Pool brauchst du mindestens eine Maschine.").into());
+        }
+        let mut pool = args["pool"].take();
+        if text(&pool, "name").is_empty() {
+            pool["name"] = pool["id"].clone();
+        }
+        let members = args["members"].take();
+        // Quoted JSON scalars and arrays are valid YAML, even for names with punctuation.
+        args["yaml"] = format!(
+            "id: {}\nname: {}\nmember_ids: {members}\n",
+            pool["id"], pool["name"]
+        )
+        .into();
+        Ok(())
+    })
+    .show(move |data| saved_keys(&data, query));
+}
+
 pub(in crate::workspace) fn machines(personal: bool) {
     load(
         "machineConfiguration",

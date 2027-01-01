@@ -180,7 +180,17 @@ pub fn settings(db: &Connection, owner: &str, personal_only: bool) -> Result<Val
                 defaults[role] = json!({});
             }
         }
-        json!({"configured":true,"presets":choices})
+        // The personal picker shows the inherited choice. Only expose
+        // references to released models that this account can use.
+        let shared = policy(db)?;
+        let mut inherited = json!({});
+        for role in ["main", "approver"] {
+            let reference = &shared["defaults"][role];
+            if let Some(item) = choices.iter().find(|m| same(m, reference)) {
+                inherited[role] = chat::project(item, "providerId modelId");
+            }
+        }
+        json!({"configured":true,"presets":choices,"defaults":inherited})
     } else {
         let mut policy = policy(db)?;
         policy["presets"] = json!(rows(db, sql::DESCRIBE, [&policy["presets"]])?);

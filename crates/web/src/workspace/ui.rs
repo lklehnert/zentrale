@@ -18,7 +18,7 @@ gpui_kit::assets::icon_assets!(pub(super) ChatIcons, [
     BookOpen, Link, ChevronRight, LoaderCircle, Square, Play, Trash, ArrowLeft, Eye, Download,
     Folder, FileText, Copy, Check, Close, ChevronDown, File, FileArchive, FileBraces, FileCode,
     FileImage, FileMusic, FilePlay, FileSpreadsheet, FileType, ClipboardList, NotebookText, Presentation,
-    Activity, Brain
+    Activity, Brain, Monitor, Sun, Moon, ChevronLeft
 ]);
 
 pub(super) struct ChatAssets;

@@ -208,10 +208,6 @@ impl Target {
     }
 }
 
-pub(super) fn settings() {
-    providers(false);
-}
-
 pub(super) fn providers(global: bool) {
     load(CONNECTIONS, json!({"global":global}), move |data| {
         let title = if global {
@@ -245,7 +241,7 @@ pub(super) fn providers(global: bool) {
     });
 }
 
-fn choose_provider(global: bool) {
+pub(super) fn choose_provider(global: bool) {
     let options = [
         ("GitHub", "github"),
         ("GitLab", "gitlab"),
@@ -254,13 +250,13 @@ fn choose_provider(global: bool) {
     ]
     .map(|(name, kind)| (name.to_owned(), json!({"name":name,"kind":kind})));
     Form::new(tr("Git-Verbindung hinzufügen"), tr("Weiter"), "", json!({}))
-        .on_dismiss(move || providers(global))
+        .on_dismiss(move || return_to_list(global))
         .choose(tr("Git-Anbieter"), options, move |account| {
             provider_form(account, global)
         });
 }
 
-fn provider_form(account: Value, global: bool) {
+pub(super) fn provider_form(account: Value, global: bool) {
     let kind = text(&account, "kind");
     let existing = account["id"]
         .as_str()
@@ -281,7 +277,7 @@ fn provider_form(account: Value, global: bool) {
         "configureGitConnection",
         json!({"input":{"kind":kind,"id":existing,"global":global,"baseUrl":base}}),
     )
-    .on_dismiss(move || providers(global))
+    .on_dismiss(move || return_to_list(global))
     .field("input.name", "Name", "text", text(&account, "name"));
     if kind == "github" || existing.is_some() {
         form = form.note(base);
@@ -314,8 +310,14 @@ fn provider_form(account: Value, global: bool) {
                 json!({"id":id}),
             )
             .note(&name)
-            .show(move |_| providers(global));
+            .show(move |_| return_to_list(global));
         });
     }
-    form.show(move |_| providers(global));
+    form.show(move |_| return_to_list(global));
+}
+
+fn return_to_list(global: bool) {
+    if forms::return_to_list() {
+        providers(global)
+    }
 }

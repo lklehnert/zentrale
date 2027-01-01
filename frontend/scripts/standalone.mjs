@@ -659,9 +659,20 @@ try {
   await page.mouse.click(100, page.viewportSize().height - 64);
   await expect(page).toHaveURL(/#\/settings\/personal$/);
   await expect(draft).toBeHidden();
+  // Opening the same group in the other scope must preserve the draft.
+  await expect(async () => {
+    await page.mouse.click(100, 243);
+    await expect(page).toHaveURL(/#\/settings\/personal\/models$/, {
+      timeout: 500,
+    });
+  }).toPass();
+  await page.mouse.click(100, 468);
+  await expect(page).toHaveURL(/#\/settings\/admin\/models$/);
+  await page.mouse.click(100, 516);
+  await expect(page).toHaveURL(/#\/settings\/personal\/models$/);
   await page.goto("/#/settings/personal/appearance");
   await expect(async () => {
-    await page.mouse.click(1074, 241);
+    await page.mouse.click(1064, 258);
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark", {
       timeout: 500,
     });
@@ -1143,6 +1154,12 @@ try {
     (await api("modelPresetPolicy")).modelPresetPolicy;
   const choose = (choice, role = "main") => ({ agentId: id, choice, role });
   expect((await presets()).defaults.main).toMatchObject(model);
+  const accountPolicy = await api("modelPresetPolicy", { personal: true });
+  expect(accountPolicy.modelPresetPolicy.defaults.main).toEqual({
+    providerId: model.providerId,
+    modelId: model.modelId,
+  });
+  expect(accountPolicy.personalModelDefaults.main).toEqual({});
   expect((await chat()).conversationModels.main).toMatchObject(model);
   expect((await chat()).conversationModels.approver.reasoningLevel).toBe("low");
   expect((await call("setConversationModel", choose(secondModel))).ok()).toBe(

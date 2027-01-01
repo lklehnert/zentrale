@@ -2,7 +2,7 @@ use super::*;
 use forms::append;
 
 const SAVE: &str = "saveWebSettings";
-const PROVIDERS: [(&str, &str); 4] = [
+pub(super) const PROVIDERS: [(&str, &str); 4] = [
     ("Brave", "brave"),
     ("SearXNG", "searxng"),
     ("Parallel (EU, ZDR)", "parallel"),

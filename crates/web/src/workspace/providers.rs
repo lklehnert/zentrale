@@ -56,7 +56,7 @@ pub(super) fn personal() {
     })
 }
 
-fn personal_key(config: &Value) {
+pub(super) fn personal_key(config: &Value) {
     let args = json!({"providerId":config["providerId"],"destination":config["destination"]});
     let mut form=Form::new(text(config,"name"),tr("Speichern"),"savePersonalProvider",args.clone())
         .note(text(config,"origin"))
@@ -74,13 +74,13 @@ fn personal_key(config: &Value) {
                 "savePersonalProvider",
                 vars,
             )
-            .show(|_| personal())
+            .show(|_| return_to_list(true))
         });
     }
     if forms::in_settings() {
         form = form.on_dismiss(personal);
     }
-    form.show(|_| personal())
+    form.show(|_| return_to_list(true))
 }
 
 pub(super) fn server() {
@@ -126,7 +126,7 @@ pub(super) fn server() {
     })
 }
 
-fn edit(config: &Value) {
+pub(super) fn edit(config: &Value) {
     if config["chatgpt"] == true {
         let personal = config["personal"] == true;
         let source = json!({"id":config["providerId"],"name":config["name"],"kind":config["kind"]});
@@ -145,7 +145,7 @@ fn edit(config: &Value) {
 
 fn disconnect(config: &Value) {
     let personal_scope = config["personal"] == true;
-    let refresh = move || if personal_scope { personal() } else { server() };
+    let refresh = move || return_to_list(personal_scope);
     let args = json!({
         "providerId":config["providerId"],
         "destination":config["destination"],
@@ -166,7 +166,7 @@ fn disconnect(config: &Value) {
     .show(move |_| refresh());
 }
 
-fn pair_chatgpt(personal: bool) {
+pub(super) fn pair_chatgpt(personal: bool) {
     forms::close();
     load(
         "beginChatGptLogin",
@@ -183,14 +183,14 @@ fn pair_chatgpt(personal: bool) {
             input.set_read_only(true);
             form = form.secondary(tr("Fertig"), move || {
                 forms::close();
-                if personal { self::personal() } else { server() }
+                return_to_list(personal)
             });
             form.save();
         },
     );
 }
 
-fn connect(config: &Value) {
+pub(super) fn connect(config: &Value) {
     let existing = !text(config, "url").is_empty();
     let personal = config["personal"] == true;
     let mut args = if config["create"] == true {
@@ -258,11 +258,11 @@ fn connect(config: &Value) {
         form = form.secondary(tr("Modellkatalog"), move || models::browse(&source));
     }
     if forms::in_settings() {
-        form = form.on_dismiss(move || if personal { self::personal() } else { server() });
+        form = form.on_dismiss(move || return_to_list(personal));
     }
     form.show(move |result| {
         if existing {
-            if personal { self::personal() } else { server() }
+            return_to_list(personal)
         } else {
             models::discover(&result["saveModelServer"], personal)
         }
@@ -366,13 +366,19 @@ fn edit_server(config: &Value) {
             .secondary(tr("Verbindung trennen"), move || disconnect(&connection));
     }
     if forms::in_settings() {
-        form = form.on_dismiss(move || if personal_scope { personal() } else { server() });
+        form = form.on_dismiss(move || return_to_list(personal_scope));
     }
     form.show(move |_| {
         if personal_scope {
-            personal()
+            return_to_list(true)
         } else {
             models::releases::open(false)
         }
     });
+}
+
+fn return_to_list(personal_scope: bool) {
+    if forms::return_to_list() {
+        if personal_scope { personal() } else { server() }
+    }
 }

@@ -85,7 +85,51 @@ struct Report {
     usd: Function,
 }
 
+#[derive(Default, Clone, Copy)]
+pub(super) enum Period {
+    Month,
+    #[default]
+    ThirtyDays,
+    NinetyDays,
+}
+
+impl Period {
+    pub(super) const ALL: [Self; 3] = [Self::Month, Self::ThirtyDays, Self::NinetyDays];
+
+    // Reports take UTC dates and an exclusive upper bound.
+    pub(super) fn range(self) -> (String, String) {
+        let now = Date::now();
+        let start = match self {
+            Self::Month => format!("{}01", &day(now)[..8]),
+            Self::ThirtyDays => day(now - 29. * DAY),
+            Self::NinetyDays => day(now - 89. * DAY),
+        };
+        (start, day(now + DAY))
+    }
+}
+
+fn days(start: f64, count: usize) -> Vec<String> {
+    (0..count).map(|i| day(start + i as f64 * DAY)).collect()
+}
+
+pub(super) fn range_days(from: &str, to: &str) -> Vec<String> {
+    let start = Date::parse(from);
+    days(start, ((Date::parse(to) - start) / DAY) as usize)
+}
+
+pub(super) fn short_dates() -> Function {
+    Intl::DateTimeFormat::new(
+        &locale(),
+        &options(r#"{"month":"short","day":"numeric","timeZone":"UTC"}"#),
+    )
+    .format()
+}
+
 pub(super) fn open(personal: bool) {
+    open_range(personal, Period::ThirtyDays)
+}
+
+pub(super) fn open_range(personal: bool, period: Period) {
     let title = if personal {
         tr("Mein Verbrauch")
     } else {
@@ -94,7 +138,7 @@ pub(super) fn open(personal: bool) {
     let form = Form::new(title, tr("Aktualisieren"), "", json!({})).settings_page();
     let root = append(&form.controls, "div", "");
     root.set_class_name("preview");
-    let view = Report::mount(&root, personal);
+    let view = Report::mount(&root, personal, period);
     form.execute(
         move |_, _| {
             let view = view.clone();
@@ -105,18 +149,18 @@ pub(super) fn open(personal: bool) {
 }
 
 impl Report {
-    fn mount(host: &Element, personal: bool) -> Rc<Self> {
+    fn mount(host: &Element, personal: bool, period: Period) -> Rc<Self> {
         host.set_text_content(None);
         let root = append(host, "div", "");
         root.set_class_name("usage-report");
         let filters = append(&root, "div", "");
         filters.set_class_name("filters");
-        let now = Date::now();
+        let (from, to) = period.range();
         let view = Rc::new(Self {
             personal,
             request: Cell::new(0),
-            from: date(&filters, tr("Von (UTC)"), &day(now - 29. * DAY)),
-            to: date(&filters, tr("Bis (exklusiv)"), &day(now + DAY)),
+            from: date(&filters, tr("Von (UTC)"), &from),
+            to: date(&filters, tr("Bis (exklusiv)"), &to),
             user: (!personal).then(|| field(&filters, tr("Benutzer"), "select").unchecked_into()),
             content: append(&root, "div", ""),
             days: RefCell::default(),
@@ -155,11 +199,7 @@ impl Report {
             );
             return;
         }
-        self.days.replace(
-            (0..count as usize)
-                .map(|i| day(start + i as f64 * DAY))
-                .collect(),
-        );
+        self.days.replace(days(start, count as usize));
         append(&self.content, "p", tr("Wird geladen …"));
         let args = json!({"from":self.from.value(),"to":self.to.value(),
             "userId":self.user.as_ref().map(HtmlSelectElement::value)});
@@ -238,11 +278,13 @@ impl Report {
     }
 
     fn measure(&self, v: &Value) -> f64 {
-        if self.cost.get() {
-            number(v, "realCost")
+        use crate::usage::Metric;
+        let metric = if self.cost.get() {
+            Metric::Cost
         } else {
-            number(v, "uncachedTokens") + number(v, "cachedTokens") + number(v, "outputTokens")
-        }
+            Metric::Tokens
+        };
+        metric.measure(v)
     }
 
     fn render(self: &Rc<Self>) {

@@ -100,6 +100,40 @@ pub fn machines(store: &mut Store, user: &Value, args: &Value) -> Result<Value> 
     Ok(response(&yaml, machines))
 }
 
+// Keep comments, block scalars, anchors and formatting from the expert editor.
+// Only accept an append if decoding the result preserves every existing entry.
+fn append_machine(source: &str, machine: &Value) -> Result<Value> {
+    const MANUAL: &str = "Diese Konfiguration bitte im YAML-Editor ergänzen.";
+    let mut expected: Value = serde_yaml_ng::from_str(source).map_err(|_| INVALID)?;
+    let entries = expected["machines"].as_array_mut().ok_or(INVALID)?;
+    let mut output = if entries.is_empty() {
+        if !source.contains("machines: []") {
+            return Err(MANUAL.into());
+        }
+        source.replacen("machines: []", "machines:", 1)
+    } else {
+        source.to_owned()
+    };
+    let indent = source
+        .lines()
+        .find(|line| line.trim_start().starts_with("- "))
+        .map_or("  ", |line| &line[..line.len() - line.trim_start().len()]);
+    if !output.ends_with('\n') {
+        output.push('\n');
+    }
+    let addition = serde_yaml_ng::to_string(&[machine]).map_err(|_| INVALID)?;
+    for line in addition.lines() {
+        output.push_str(indent);
+        output.push_str(line);
+        output.push('\n');
+    }
+    entries.push(machine.clone());
+    if serde_yaml_ng::from_str::<Value>(&output).ok().as_ref() != Some(&expected) {
+        return Err(MANUAL.into());
+    }
+    Ok(output.into())
+}
+
 pub fn save_machines(
     store: &mut Store,
     user: &Value,
@@ -107,10 +141,18 @@ pub fn save_machines(
 ) -> Result<(Value, Vec<String>)> {
     let owner = scope(user, args["personal"] == true)?;
     let old = entries(&store.db, "machine", owner)?;
-    if accounts::digest(&machine_source(&store.db, owner, &old)?) != text(args, "revision") {
+    let source = machine_source(&store.db, owner, &old)?;
+    if accounts::digest(&source) != text(args, "revision") {
         return Err(STALE.into());
     }
-    let (yaml, doc) = document(&args["yaml"])?;
+    let appended;
+    let input = if let Some(machine) = args.get("appendMachine") {
+        appended = append_machine(&source, machine)?;
+        &appended
+    } else {
+        &args["yaml"]
+    };
+    let (yaml, doc) = document(input)?;
     let items = doc
         .as_object()
         .filter(|doc| doc.len() == 1)
@@ -287,4 +329,34 @@ pub fn save_pool(store: &mut Store, user: &Value, args: &Value) -> Result<Value>
     persist(&tx, "pool", &pool, pair)?;
     tx.commit()?;
     Ok(response(yaml, [pool]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn adding_a_machine_preserves_yaml_and_quotes_user_input() {
+        let machine = json!({"id":"work","host":"a: b # c","name":"One\n- id: two","port":22});
+        for source in [
+            "machines: []\n",
+            "# saved\nmachines:\n  - id: main # first\n    known_hosts: |\n      host key\n",
+            "machines:\n- id: main",
+        ] {
+            let next = append_machine(source, &machine).unwrap();
+            let (yaml, data) = document(&next).unwrap();
+            let list = data["machines"].as_array().unwrap();
+            if source.contains("main") {
+                assert!(yaml.starts_with(source));
+                assert_eq!(list.len(), 2);
+            } else {
+                assert_eq!(list.len(), 1);
+            }
+            assert_eq!(list.last(), Some(&machine));
+        }
+    }
+
+    #[test]
+    fn complex_flow_documents_stay_in_the_expert_editor() {
+        assert!(append_machine("machines: [{id: first}]\n", &json!({"id":"work"})).is_err());
+    }
 }

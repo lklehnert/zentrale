@@ -35,7 +35,7 @@ pub enum Event {
     Selected(String, Vec<File>),
     LoadOlder(u64),
     Page(u64, String, Result<Value, String>),
-    AccessLoaded(u64, Result<Value, String>),
+    SettingsLoaded(u64, &'static str, Result<Value, String>),
     SettingsFormClosed,
     Finished(Result<Value, String>),
     Uploaded(Result<Vec<Value>, String>),

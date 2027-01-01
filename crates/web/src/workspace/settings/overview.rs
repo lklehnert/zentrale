@@ -107,9 +107,14 @@ impl Section {
         }
         let body = &self.body;
         body.set_text_content(None);
-        add_button(body, tr("Benutzer hinzufügen"), || {
-            edit(json!({"role":"user","monthlyTokenLimit":0,"monthlyCostLimit":0}));
-        });
+        let create = || edit(json!({"role":"user","monthlyTokenLimit":0,"monthlyCostLimit":0}));
+        if forms::in_settings() {
+            let caption = tr("Benutzer hinzufügen");
+            let action = Form::button(body, caption, create);
+            style_add_button(&action, caption);
+        } else {
+            add_button(body, tr("Benutzer hinzufügen"), create);
+        }
         for user in rows(&data, "users") {
             let status = if user["disabled"] == true {
                 tr("Deaktiviert")

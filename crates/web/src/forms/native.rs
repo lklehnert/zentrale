@@ -411,11 +411,16 @@ fn render(node: Element, window: &mut Window, cx: &mut App) -> Option<AnyElement
         "ARTICLE" if node.class_list().contains("connection-row") => {
             let header = node.first_element_child()?;
             settings_list_row()
+                .when(super::in_settings(), |d| d.flex_wrap().py_2())
                 .children(children(&header).filter_map(|child| render(child, window, cx)))
         }
         "DIV" if node.class_list().contains("row-description") => settings_row_description()
+            .when(super::in_settings(), |d| {
+                d.min_w(px(174.)).max_w_full().gap_1()
+            })
             .children(children(&node).filter_map(|child| render(child, window, cx))),
         "DIV" if node.class_list().contains("connection-row-actions") => settings_row_actions()
+            .when(super::in_settings(), |d| d.max_w_full().flex_wrap())
             .children(children(&node).filter_map(|child| render(child, window, cx))),
         "DIV" | "SECTION" | "ARTICLE" | "HEADER" | "FIELDSET" | "SPAN" => {
             let model_row = node.class_list().contains("model-release");
@@ -668,6 +673,12 @@ fn button(node: Element, text: String) -> AnyElement {
     let glyph = control.get_attribute("data-gpui-icon");
     let tooltip = control.get_attribute("title");
     let variant = control.get_attribute("data-variant");
+    let caption = tooltip.clone().filter(|_| {
+        super::in_settings()
+            && control
+                .matches(".connection-row-actions button, .model-release-actions button")
+                .unwrap_or(false)
+    });
     let widget = kit_button(("form-button", id(&control)))
         .small()
         .h(px(crate::appearance::CONTROL_HEIGHT))
@@ -679,14 +690,20 @@ fn button(node: Element, text: String) -> AnyElement {
         _ if glyph.is_some() => widget.ghost(),
         _ => widget.outline(),
     };
+    // Inline SVGs have whitespace in textContent. They must not overwrite
+    // the visible action label taken from the control's title.
     widget
+        .when(glyph.is_none() && !text.is_empty(), |b| b.label(text))
         .when_some(glyph, |b, glyph| {
-            b.size(px(crate::appearance::CONTROL_HEIGHT))
-                .p_0()
-                .child(svg().path(glyph).size(px(16.)).text_color(color(INK)))
+            if let Some(label) = caption {
+                b.label(label).text_color(color(ACCENT))
+            } else {
+                b.size(px(crate::appearance::CONTROL_HEIGHT))
+                    .p_0()
+                    .child(svg().path(glyph).size(px(16.)).text_color(color(INK)))
+            }
         })
         .when_some(tooltip, |b, tooltip| b.tooltip(tooltip))
-        .when(!text.is_empty(), |b| b.label(text))
         .accessibility_label(title)
         .disabled(disabled(&control))
         .on_click(move |_, _, _| {

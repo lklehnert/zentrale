@@ -125,11 +125,7 @@ impl Report {
             &options(r#"{"dateStyle":"long","timeZone":"UTC"}"#),
         )
         .format();
-        let short = Intl::DateTimeFormat::new(
-            &locale(),
-            &options(r#"{"month":"short","day":"numeric","timeZone":"UTC"}"#),
-        )
-        .format();
+        let short = short_dates();
         for (i, (day, values)) in days.iter().zip(stacks).enumerate() {
             let stamp = Date::parse(day);
             if i % days.len().div_ceil(6) == 0 || i == days.len() - 1 {

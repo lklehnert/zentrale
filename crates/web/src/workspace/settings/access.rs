@@ -1,185 +1,126 @@
 use super::*;
-use gpui_kit::component::button::Button;
+use gpui_kit::{
+    Anchor,
+    component::menu::{DropdownMenu as _, PopupMenuItem},
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::workspace) enum Section {
+enum Section {
     Machines,
     Pools,
 }
-pub(super) const SECTIONS: [Section; 2] = [Section::Machines, Section::Pools];
-
-impl Section {
-    pub(super) fn slug(self) -> &'static str {
-        match self {
-            Self::Machines => "hosts",
-            Self::Pools => "pools",
-        }
-    }
-
-    pub(super) fn label(self) -> &'static str {
-        tr(match self {
-            Self::Machines => "Maschinen",
-            Self::Pools => "Pools",
-        })
-    }
-
-    fn action(self) -> &'static str {
-        tr(match self {
-            Self::Machines => "Maschinen-YAML bearbeiten",
-            Self::Pools => "Pool-YAML hinzufügen",
-        })
-    }
-
-    pub(super) fn glyph(self) -> Glyph {
-        match self {
-            Self::Machines => Glyph::Server,
-            Self::Pools => Glyph::Layers,
-        }
-    }
-}
-
-pub(in crate::workspace) struct Page {
-    personal: bool,
-    data: Option<Rc<Value>>,
-    error: Option<String>,
-}
-
-impl Workspace {
-    pub(in crate::workspace) fn open_access(&mut self, personal: bool) {
-        self.settings_access = Some(Page {
-            personal,
-            data: None,
-            error: None,
-        });
-        self.refresh_access();
-    }
-
-    pub(in crate::workspace) fn refresh_access(&mut self) {
-        let Some(page) = &self.settings_access else {
-            return;
-        };
-        let Some(notify) = self.web.notify.clone() else {
-            return;
-        };
-        let personal = page.personal;
-        self.access_request = self.access_request.wrapping_add(1);
-        let request = self.access_request;
-        wasm_bindgen_futures::spawn_local(async move {
-            let result = crate::browser::post("machines", json!({"personal":personal})).await;
-            notify(Event::AccessLoaded(request, result));
-        });
-    }
-
-    pub(in crate::workspace) fn load_access(
-        &mut self,
-        request: u64,
-        result: Result<Value, String>,
-    ) {
-        if request == self.access_request
-            && let Some(page) = &mut self.settings_access
-        {
-            match result {
-                Ok(data) => {
-                    page.data = Some(Rc::new(data));
-                    page.error = None;
-                }
-                Err(error) => page.error = Some(error),
-            }
-        }
-    }
-
-    pub(super) fn access_settings(
-        &self,
-        section: Section,
-        cx: &mut Context<Self>,
-    ) -> gpui_kit::Div {
-        let page = self.settings_access.as_ref().unwrap();
-        let personal = page.personal;
-        let mut content = div().w_full().flex().flex_col().gap_2();
-        if let Some(error) = &page.error {
-            content = content
-                .child(Alert::error("access-error", error.clone()).banner())
-                .child(button(
-                    tr("Erneut versuchen"),
-                    false,
-                    cx,
-                    Self::refresh_access,
-                ));
-        }
-        if let Some(data) = &page.data {
-            let action_data = data.clone();
-            content = content.child(
-                div().flex().flex_wrap().gap_2().child(
-                    button(section.action(), true, cx, move |_| {
-                        forms::settings(|| match section {
-                            Section::Machines => machines::editor::machines(personal),
-                            Section::Pools => machines::editor::pool(&action_data, personal, ""),
-                        })
-                    })
-                    .small()
-                    .h(px(crate::appearance::CONTROL_HEIGHT)),
+impl Preferences {
+    pub(super) fn work(&self, route: SettingsRoute, cx: &mut Context<Workspace>) -> gpui_kit::Div {
+        let personal = !route.global;
+        let mut content = page().child(self.block("machines", cx, |data, _| {
+            let mut list = stack().gap_8();
+            let can_pool = rows(data, "machines")
+                .iter()
+                .any(|m| m["jumpHostOnly"] != true);
+            for (kind, key, label, action) in [
+                (
+                    Section::Machines,
+                    "machines",
+                    tr("Maschinen"),
+                    tr("Maschine hinzufügen"),
                 ),
-            );
-            let rows = rows(
-                data,
-                match section {
-                    Section::Machines => "machines",
-                    Section::Pools => "pools",
-                },
-            );
-            if rows.is_empty() {
-                content = content.child(
-                    div()
-                        .text_sm()
-                        .text_color(color(MUTED))
-                        .child(tr("Noch keine Einträge.")),
+                (Section::Pools, "pools", tr("Pools"), tr("Pool hinzufügen")),
+            ] {
+                let config = data.clone();
+                let mut header = section(label);
+                if kind == Section::Machines || can_pool {
+                    header = header.child(
+                        outlined(key, action, move || match kind {
+                            Section::Machines => machines::editor::add_machine(personal),
+                            Section::Pools => machines::editor::add_pool(&config, personal),
+                        })
+                        .icon(Glyph::Plus),
+                    );
+                }
+                let mut body = panel();
+                if rows(data, key).is_empty() {
+                    body = body.child(note(match kind {
+                        Section::Machines => tr("Füge einen SSH-Server als Arbeitsumgebung hinzu."),
+                        Section::Pools if !can_pool => {
+                            tr("Für einen Pool brauchst du mindestens eine Maschine.")
+                        }
+                        Section::Pools => tr("Fasse mehrere Maschinen zu einem Pool zusammen."),
+                    }));
+                }
+                for (i, entry) in rows(data, key).iter().enumerate() {
+                    body = body
+                        .when(i > 0, |d| d.child(divider()))
+                        .child(machine_row(kind, data, personal, entry));
+                }
+                let config = data.clone();
+                let advanced = if kind == Section::Machines {
+                    tr("SSH-Schlüssel & YAML")
+                } else {
+                    tr("Pool per YAML anlegen")
+                };
+                body = body.child(divider()).child(
+                    div().flex().py_1().child(
+                        launch(format!("yaml-{key}"), advanced, move || match kind {
+                            Section::Machines => machines::editor::machines(personal),
+                            Section::Pools => machines::editor::pool(&config, personal, ""),
+                        })
+                        .icon(if kind == Section::Machines {
+                            Glyph::Key
+                        } else {
+                            Glyph::FileCode
+                        })
+                        .text_color(color(MUTED)),
+                    ),
                 );
+                list = list.child(group(header, body));
             }
-            for entry in rows {
-                content = content.child(machine_row(section, data, personal, entry));
-            }
-        } else if page.error.is_none() {
-            content = content.child(
-                div()
-                    .text_sm()
-                    .text_color(color(MUTED))
-                    .child(tr("Wird geladen …")),
-            );
+            list
+        }));
+        if personal {
+            content = content.child(group(
+                section(tr("Speicherplatz der Chats")),
+                panel().child(self.block("agentWorkspaces", cx, |data, _| {
+                    let entries = rows(data, "agentWorkspaces");
+                    if entries.is_empty() {
+                        return note(tr("Keine Arbeitsverzeichnisse vorhanden."));
+                    }
+                    let mut files = stack();
+                    for (i, item) in entries.iter().take(5).enumerate() {
+                        let target = item.clone();
+                        files = files.when(i > 0, |d| d.child(divider())).child(
+                            row(text(item, "name"), storage::machine_name(item)).child(launch(
+                                format!("files-{i}"),
+                                tr("Dateien verwalten"),
+                                move || storage::details(target.clone()),
+                            )),
+                        );
+                    }
+                    files.child(divider()).child(div().flex().py_1().child(link(
+                        route,
+                        Detail::Storage,
+                        tr("Alle anzeigen"),
+                    )))
+                })),
+            ));
+        } else {
+            content = content.child(group(
+                section(tr("MicroVMs")),
+                panel().child(self.block("vmPythonSettings", cx, |data, _| {
+                    let names = rows(&data["vmPythonSettings"], "packages")
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    row(tr("Python-Pakete für MicroVMs"), names).child(link(
+                        route,
+                        Detail::Python,
+                        tr("Bearbeiten"),
+                    ))
+                })),
+            ));
         }
         content
     }
-}
-
-fn row(title: &str, detail: String, actions: gpui_kit::Div) -> gpui_kit::Div {
-    settings_list_row()
-        .child(
-            settings_row_description()
-                .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(title.to_owned()),
-                )
-                .when(!detail.is_empty(), |d| {
-                    d.child(div().text_xs().text_color(color(MUTED)).child(detail))
-                }),
-        )
-        .child(actions)
-}
-
-fn row_button(id: String, label: &'static str, glyph: Glyph) -> Button {
-    kit_button(id)
-        .ghost()
-        .compact()
-        .size(px(crate::appearance::CONTROL_HEIGHT))
-        .p_0()
-        .icon(icon(glyph, 16., INK))
-        .tooltip(label)
-        .accessibility_label(label)
-}
-
-fn icon_command(id: String, label: &'static str, glyph: Glyph, run: impl Fn() + 'static) -> Button {
-    row_button(id, label, glyph).on_click(move |_, _, _| forms::settings(&run))
 }
 
 fn machine_row(section: Section, data: &Rc<Value>, personal: bool, item: &Value) -> gpui_kit::Div {
@@ -213,22 +154,10 @@ fn machine_row(section: Section, data: &Rc<Value>, personal: bool, item: &Value)
     }) {
         details.push("GPU".into());
     }
-    let mut actions = settings_row_actions();
-    if pool {
-        let data = data.clone();
-        let edit = id.to_owned();
-        actions = actions.child(icon_command(
-            format!("edit-{id}"),
-            tr("Pool-YAML bearbeiten"),
-            Glyph::Pencil,
-            move || machines::editor::pool(&data, personal, &edit),
-        ));
-    }
     let target = id.to_owned();
-    actions = actions.child(icon_command(
-        format!("test-{id}"),
+    let test = launch(
+        format!("test-{}-{id}", if pool { "pool" } else { "machine" }),
         tr("Verbindung testen"),
-        Glyph::Activity,
         move || {
             if pool {
                 machines::probe_pool(&target)
@@ -236,15 +165,44 @@ fn machine_row(section: Section, data: &Rc<Value>, personal: bool, item: &Value)
                 machines::probe(&target)
             }
         },
-    ));
+    )
+    .icon(Glyph::Activity);
+    let mut actions = div().flex().items_center().gap_1().child(test);
     if pool {
+        let data = data.clone();
+        let edit = id.to_owned();
         let remove = item.clone();
-        actions = actions.child(icon_command(
-            format!("remove-{id}"),
-            tr("Löschen"),
-            Glyph::Trash,
-            move || machines::remove_pool(&remove),
-        ));
+        actions = actions.child(
+            kit_button(format!("pool-actions-{id}"))
+                .ghost()
+                .size(px(36.))
+                .icon(Glyph::Ellipsis)
+                .accessibility_label(format!("{} · {}", tr("Aktionen"), text(item, "name")))
+                .tooltip(tr("Aktionen"))
+                .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                    let (data, edit, remove) = (data.clone(), edit.clone(), remove.clone());
+                    menu.item(
+                        PopupMenuItem::new(tr("Pool-YAML bearbeiten"))
+                            .icon(Glyph::Pencil)
+                            .on_click(move |_, _, _| {
+                                forms::detail(|| machines::editor::pool(&data, personal, &edit))
+                            }),
+                    )
+                    .separator()
+                    .item(
+                        PopupMenuItem::new(tr("Löschen"))
+                            .icon(Glyph::Trash)
+                            .on_click(move |_, _, _| {
+                                forms::detail(|| machines::remove_pool(&remove))
+                            }),
+                    )
+                }),
+        );
     }
-    row(text(item, "name"), details.join(", "), actions)
+    decorated_row(
+        Some(if pool { Glyph::Layers } else { Glyph::Server }),
+        text(item, "name"),
+        details.join(", "),
+    )
+    .child(actions)
 }
