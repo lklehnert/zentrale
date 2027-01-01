@@ -12,7 +12,7 @@ pub const FRAME_LIMIT: usize = 512 * 1024;
 pub const MAX_COMMANDS: usize = 5;
 pub const MAX_COMMAND: usize = 16_384;
 const OUTPUT_LIMIT: usize = 64 * 1024;
-const TIME_LIMIT: Duration = Duration::from_secs(120);
+pub(crate) const TIME_LIMIT: Duration = Duration::from_secs(120);
 const FAILED: &str = "Der Befehl konnte in der MicroVM nicht ausgeführt werden.";
 
 #[derive(Deserialize)]
@@ -140,7 +140,9 @@ async fn execute_one(
         Err(_) => {
             drop(process);
             return Ok(
-                json!({"error":"Command timed out.","output":String::from_utf8_lossy(&bytes),"truncated":clipped}),
+                json!({"error":"Der Befehl wurde nach 120 Sekunden beendet.",
+                    "recovery":"Inspect partial output and workspace changes before continuing in smaller steps.",
+                    "output":String::from_utf8_lossy(&bytes),"truncated":clipped}),
             );
         }
     };

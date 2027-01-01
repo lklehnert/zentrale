@@ -5,7 +5,7 @@ use super::*;
 use std::collections::{HashSet, VecDeque};
 use zentrale_engine::{
     inference::Protocol,
-    receipt::retry_delays,
+    receipt::ModelRetry,
     stream::{self, Function, FunctionError},
 };
 
@@ -180,18 +180,23 @@ pub fn pause(db: &Connection, agent: &str) -> Result<()> {
 
 fn status(db: &Connection, agent: &str, state: &str, error: &str) -> Result<()> {
     db.execute(
-        "UPDATE conversations SET data=json_set(data,'$.status',?,'$.error',?,'$.runPhase','')
+        "UPDATE conversations SET data=json_set(json_remove(data,'$.runRetry'),'$.status',?,'$.error',?,'$.runPhase','')
          WHERE kind='agent' AND id=?",
         [state, error, agent],
     )?;
     Ok(())
 }
 
-fn running_phase(db: &Connection, agent: &str, phase: &str) -> Result<()> {
+fn running_phase(
+    db: &Connection,
+    agent: &str,
+    phase: &str,
+    retry: Option<ModelRetry>,
+) -> Result<()> {
     db.execute(
-        "UPDATE conversations SET data=json_set(data,'$.runPhase',?)
+        "UPDATE conversations SET data=json_set(data,'$.runPhase',?,'$.runRetry',json(?))
          WHERE kind='agent' AND id=? AND state='running'",
-        [phase, agent],
+        params![phase, retry.map(|info| json!(info)), agent],
     )?;
     Ok(())
 }
@@ -384,7 +389,12 @@ fn prepare(app: &Service, agent: &str) -> Result<Option<(Completion, String)>> {
          FROM transcript WHERE kind='message' AND parent_id=? AND role IN ('user','assistant') ORDER BY created_at DESC,id DESC LIMIT 100",
         [agent],
     )?;
-    let inputs = files::hydrate(&tx, agent, &mut history)?;
+    let endpoint = app.turns.config.resolve(
+        text(&a, "providerId"),
+        text(&a, "nativeEndpoint"),
+        Some(text(&a, "chatOwnerId")),
+    )?;
+    let inputs = files::hydrate(&tx, agent, &mut history, &endpoint, workspace.is_some())?;
     let prompt = tx
         .query_row(
             "SELECT value FROM settings WHERE name='short_chat_system_prompt'",
@@ -411,11 +421,7 @@ fn prepare(app: &Service, agent: &str) -> Result<Option<(Completion, String)>> {
     let humanizer = tools::permitted(&tx, &a)?;
     let saved = recovery::restore(&a, &input, &mut history, receipts, humanizer.is_some())?;
     let mut body = Completion::new(
-        app.turns.config.resolve(
-            text(&a, "providerId"),
-            text(&a, "nativeEndpoint"),
-            Some(text(&a, "chatOwnerId")),
-        )?,
+        endpoint,
         text(&a, "modelId"),
         text(&a, "reasoningLevel"),
         history,
@@ -500,22 +506,22 @@ async fn run(
                         brand,
                         Live::Thinking(text),
                     ),
-                    Update::Retry => {
+                    Update::Retry(info) => {
                         publish(app, agent, &response, &model_name, brand, Live::Cancelled);
-                        running_phase(&app.store()?.db, agent, "retrying_turn")?;
+                        running_phase(&app.store()?.db, agent, "retrying_turn", Some(info))?;
                         app.changed.send_replace(());
                     }
                     Update::Resuming => {
                         response = id()?;
-                        running_phase(&app.store()?.db, agent, "")?;
+                        running_phase(&app.store()?.db, agent, "", None)?;
                         app.changed.send_replace(());
                     }
                     Update::VmStarting => {
-                        running_phase(&app.store()?.db, agent, "starting_vm")?;
+                        running_phase(&app.store()?.db, agent, "starting_vm", None)?;
                         app.changed.send_replace(());
                     }
                     Update::Next => {
-                        running_phase(&app.store()?.db, agent, "")?;
+                        running_phase(&app.store()?.db, agent, "", None)?;
                         publish(app, agent, &response, &model_name, brand, Live::Cancelled);
                         response = id()?;
                     }
@@ -747,7 +753,7 @@ fn publish(app: &Service, agent: &str, id: &str, model_name: &str, brand: &str, 
 pub enum Update<'a> {
     Preview(&'a str),
     Thinking(&'a str),
-    Retry,
+    Retry(ModelRetry),
     Resuming,
     VmStarting,
     Next,
@@ -935,11 +941,19 @@ pub async fn infer<F: Future<Output = Result<bool>>>(
                             .await
                         {
                             Ok(output) => output,
-                            Err(_) => {
+                            Err(error) => {
                                 worker = None;
                                 confirmed = false;
                                 request.uncertain.push(f.clone());
-                                json!({"error":"The VM connection was lost before the command result could be confirmed. Inspect the workspace before repeating the command."})
+                                let reason = match error {
+                                    Error::Invalid(vm_worker::REPORT_TIMEOUT) => {
+                                        vm_worker::REPORT_TIMEOUT
+                                    }
+                                    _ => {
+                                        "Die Verbindung zur MicroVM wurde vor der Bestätigung des Ergebnisses unterbrochen."
+                                    }
+                                };
+                                json!({"error":reason,"recovery":recovery::UNCERTAIN})
                             }
                         }
                     };
@@ -1047,28 +1061,35 @@ async fn retry_operation<T, F: Future<Output = Result<T>>>(
     mut notify: impl FnMut(Update<'_>) -> Result<()>,
     mut operation: impl FnMut() -> F,
 ) -> Result<(T, usize)> {
-    let mut delays = retry_delays();
+    // Keep retries of a single provider operation independent of outbox
+    // redelivery and VM cleanup. Missing evidence never bypasses verification.
+    const DELAYS: [u32; 2] = [4, 8];
+    let mut delays = DELAYS.into_iter();
     let mut attempts = 0;
     loop {
         attempts += 1;
         match operation().await {
             Ok(value) => return Ok((value, attempts)),
-            Err(error @ (Error::Session | Error::ActionRequired(_))) => return Err(error),
-            Err(Error::EvidenceUnavailable) => {
-                // Keep the accepted turn live and discard any provisional text.
-                // A restart can pick up the same input from the durable queue.
-                notify(Update::Next)?;
-                let delay = delays.next().unwrap_or(60).min(60);
-                tokio::time::sleep(Duration::from_secs(u64::from(delay))).await;
-            }
-            Err(error) => {
-                let Some(delay) = delays.next() else {
+            Err(error @ (Error::Invalid(_) | Error::EvidenceUnavailable)) => {
+                let Some(delay_seconds) = delays.next() else {
                     return Err(error);
                 };
-                notify(Update::Retry)?;
-                tokio::time::sleep(Duration::from_secs(u64::from(delay))).await;
+                let delay = Duration::from_secs(delay_seconds.into());
+                let retry_at = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    + delay;
+                notify(Update::Retry(ModelRetry {
+                    reason: error.message().into(),
+                    attempt: attempts + 1,
+                    max_attempts: DELAYS.len() + 1,
+                    delay_seconds,
+                    retry_at_millis: retry_at.as_millis() as u64,
+                }))?;
+                tokio::time::sleep(delay).await;
                 notify(Update::Resuming)?;
             }
+            Err(error) => return Err(error),
         }
     }
 }
@@ -1194,20 +1215,7 @@ async fn model_step<F: Future<Output = Result<bool>>>(
                     attempt_started.elapsed().as_millis()
                 );
             }
-            match failure {
-                inference::Failure::EvidenceUnavailable => Error::EvidenceUnavailable,
-                inference::Failure::PlanUnavailable | inference::Failure::PlanSignIn => {
-                    Error::ActionRequired(failure.message())
-                }
-                inference::Failure::GatewayProof
-                | inference::Failure::ServingProof
-                | inference::Failure::Http(401 | 403 | 404)
-                    if request.endpoint.kind() == "nearai" =>
-                {
-                    Error::ActionRequired(failure.message())
-                }
-                _ => Error::from(failure.message()),
-            }
+            failure.into_error()
         })?;
         let (step, mut counters) =
             finish(request, purpose, &wire.result, wire.functions).map_err(|failure| {
@@ -1349,4 +1357,56 @@ fn finish(
         return Err(ReplyProblem::EmptyText);
     }
     Ok((Step::Text(reply_text.to_owned()), counters))
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn repeated_outages_stop_after_two_visible_waits() {
+        for failure in [
+            inference::Failure::Http(502),
+            inference::Failure::Http(429),
+            inference::Failure::EvidenceUnavailable,
+        ] {
+            let start = tokio::time::Instant::now();
+            let mut attempts = 0;
+            let mut updates = Vec::new();
+            let result = retry_operation(
+                |update| {
+                    match update {
+                        Update::Retry(info) => {
+                            assert_eq!(info.reason, failure.message());
+                            assert_eq!(info.max_attempts, 3);
+                            updates.push((info.attempt, info.delay_seconds));
+                        }
+                        Update::Resuming => updates.push((0, 0)),
+                        _ => panic!("unexpected update"),
+                    }
+                    Ok(())
+                },
+                || {
+                    attempts += 1;
+                    std::future::ready(Err::<(), _>(failure.into_error()))
+                },
+            )
+            .await;
+            assert_eq!(result.unwrap_err().message(), failure.message());
+            assert_eq!(attempts, 3);
+            assert_eq!(updates, [(2, 4), (0, 0), (3, 8), (0, 0)]);
+            assert_eq!(start.elapsed(), Duration::from_secs(12));
+        }
+    }
+
+    #[tokio::test]
+    async fn oversized_request_stops_immediately_with_advice() {
+        let result = retry_operation(
+            |_| panic!("unexpected retry"),
+            || std::future::ready(Err::<(), _>(inference::Failure::Http(413).into_error())),
+        )
+        .await;
+        let error = result.unwrap_err().message();
+        assert!(error.contains("413") && error.contains("Anhänge"));
+    }
 }

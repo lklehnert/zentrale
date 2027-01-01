@@ -157,6 +157,19 @@ mod tests {
     use super::*;
     use tokio::io::AsyncWriteExt;
 
+    #[tokio::test]
+    async fn near_rejection_preserves_payload_too_large_status() {
+        let result = read(
+            "nearai",
+            &br#"{"status":413}"#[..],
+            |_| {},
+            |_| panic!(),
+            Duration::from_secs(1),
+        )
+        .await;
+        assert!(matches!(result, Err(Failure::Http(413))));
+    }
+
     #[test]
     fn progress_frames_report_the_actual_phase_without_displaying_text() {
         tokio::runtime::Builder::new_current_thread()

@@ -203,8 +203,21 @@ fn text_parts(message: &Value) -> Vec<Value> {
     }
 }
 
-pub fn hydrate(db: &Connection, agent: &str, history: &mut [Value]) -> Result<Inputs> {
-    let mut inputs = Inputs::default();
+pub fn hydrate(
+    db: &Connection,
+    agent: &str,
+    history: &mut [Value],
+    endpoint: &endpoint::Endpoint,
+    has_vm: bool,
+) -> Result<Inputs> {
+    let pdf_bytes = history
+        .iter()
+        .filter(|message| message["active"] == 1)
+        .flat_map(|message| message["attachments"].as_array().into_iter().flatten())
+        .filter(|file| file["mimeType"] == "application/pdf")
+        .filter_map(|file| file["size"].as_u64())
+        .sum::<u64>();
+    let mut inputs = Inputs::for_turn(pdf_bytes as usize, endpoint, has_vm)?;
     for message in history.iter_mut().filter(|message| message["active"] == 1) {
         message["content"] = active_content(db, agent, message, &mut inputs)?;
     }

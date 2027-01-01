@@ -160,6 +160,12 @@ fn snapshot(db: &Connection, user: &str, args: &Value) -> Result<Value> {
     }
     if a["status"] == "running" && !text(&a, "runPhase").is_empty() {
         snapshot["agentRunState"] = json!({"phase": a["runPhase"]});
+        if a["runPhase"] == "retrying_turn" && a["runRetry"].is_object() {
+            snapshot["agentRunState"]["retry"] = project(
+                &a["runRetry"],
+                "reason attempt maxAttempts delaySeconds retryAtMillis",
+            );
+        }
     }
     Ok(snapshot)
 }

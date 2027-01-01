@@ -440,7 +440,12 @@ impl Session {
             .map(|item| text(item, "content"))
     }
 
-    fn completion(&self, db: &Connection, endpoint: Arc<endpoint::Endpoint>) -> Result<Completion> {
+    fn completion(
+        &self,
+        db: &Connection,
+        endpoint: Arc<endpoint::Endpoint>,
+        machine: Option<&workspace::PrivateWorkspace>,
+    ) -> Result<Completion> {
         let humanizer = if self.private {
             tools::permitted_private(
                 db,
@@ -452,7 +457,13 @@ impl Session {
             None
         };
         let mut history = self.history.clone();
-        let mut inputs = files::Inputs::default();
+        let pdf_bytes = self.files.iter().map(|(_, file)| file.pdf_bytes()).sum();
+        let has_vm = pdf_bytes > 0
+            && machine
+                .map(|vm| vm.has_target(db))
+                .transpose()?
+                .unwrap_or(false);
+        let mut inputs = files::Inputs::for_turn(pdf_bytes, &endpoint, has_vm)?;
         for (index, file) in &self.files {
             let item = &mut history[*index];
             let mut parts = Vec::new();
@@ -650,7 +661,7 @@ impl Session {
                             let (tx,rx)=mpsc::unbounded_channel();
                             frames=rx;
                             let selected = app.store().and_then(|store| {
-                                self.completion(&store.db, access.endpoint.clone())
+                                self.completion(&store.db, access.endpoint.clone(), machine.as_deref())
                             });
                             let mut request = match selected {
                                 Ok(request) => request,
@@ -682,12 +693,12 @@ impl Session {
                                             sent=0;
                                             if private{json!({"type":"discard","id":id})}else{json!({"type":"reset","id":id,"text":""})}
                                         }
-                                        Update::Retry=>{
+                                        Update::Retry(info)=>{
                                             sent=0;
-                                            if private{json!({"type":"retry"})}else{json!({"type":"reset","id":id,"text":""})}
+                                            if private{json!({"type":"retry","retry":info})}else{json!({"type":"reset","id":id,"text":"","retry":info})}
                                         }
                                         Update::Resuming if private=>json!({"type":"resuming"}),
-                                        Update::Resuming=>return Ok(())
+                                        Update::Resuming=>json!({"type":"reset","id":id,"text":""})
                                     };
                                     tx.send(frame).map_err(|_|Error::Session)
                                 };

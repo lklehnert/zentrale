@@ -62,7 +62,7 @@ pub fn declare_web(list: &mut Value) {
 
 pub fn declare_shell(list: &mut Value, sources: &[String]) {
     let mut description =
-        "Run POSIX commands in the chat VM, started on demand. Use command for one command or commands for up to five independent commands to execute in parallel in the same workspace. Results are returned in input order. Use a single command with explicit sequencing for work that depends on previous commands. Install Python packages with uv pip install and Fedora packages with dnf install. Prefer web_search and web_fetch for public web research when available. For long tasks, record progress, key results, and remaining steps in a workspace file so you can resume when older tool results leave the model context.".to_owned();
+        "Run POSIX commands in the chat VM, started on demand. Provide exactly one field, command (a string) or commands (an array of up to five independent command strings executed in parallel in the same workspace). Each command has a 120 second limit. Split slow jobs into smaller steps. Results are returned in input order. Use a single command with explicit sequencing for work that depends on previous commands. Install Python packages with uv pip install and Fedora packages with dnf install. Prefer web_search and web_fetch for public web research when available. For long tasks, record progress, key results, and remaining steps in a workspace file so you can resume when older tool results leave the model context.".to_owned();
     if !sources.is_empty() {
         description
             .push_str(" The user selected these Git sources. Clone them yourself when needed: ");
@@ -112,6 +112,8 @@ impl Call {
         let job = Self::job(&f).unwrap_or_else(|| {
             Job::Rejected(if f.name == DELIVER {
                 "Invalid arguments. Provide a download name and a path relative to the chat workspace, or use one of the documented inline file formats."
+            } else if f.name == shell::TOOL {
+                r#"Invalid arguments. Send only {"command":"pwd"} or {"commands":["pwd","ls"]} with your own commands. Use one to five nonempty strings of at most 16384 bytes each."#
             } else {
                 "Invalid arguments. Use the fields and types in the tool definition."
             })

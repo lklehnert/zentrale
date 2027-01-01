@@ -5,6 +5,17 @@ use crate::attachments::{self, valid_id};
 pub const MAX_TEXT: usize = 100_000;
 pub const CAPACITY: usize = 100;
 
+/// One pending retry of a model step. Message delivery has its own schedule.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelRetry {
+    pub reason: String,
+    pub attempt: usize,
+    pub max_attempts: usize,
+    pub delay_seconds: u32,
+    pub retry_at_millis: u64,
+}
+
 pub fn retry_delays() -> impl ExactSizeIterator<Item = u32> + Clone {
     (2_u8..=10).map(|shift| 1 << shift)
 }

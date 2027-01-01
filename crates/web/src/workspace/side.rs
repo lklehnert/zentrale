@@ -264,7 +264,9 @@ impl Workspace {
             history = history.child(turn);
         }
         if state.busy && state.entries.last().is_some_and(|q| q.answer.is_empty()) {
-            history = if state.reasoning_preview.trim().is_empty() {
+            history = if let Some(info) = &state.retry {
+                history.child(response::retry(self.retry_label(info)))
+            } else if state.reasoning_preview.trim().is_empty() {
                 history.child(response::pending(tr("Arbeitet …")))
             } else {
                 history.child(response::thinking(&state.reasoning_preview))
@@ -301,7 +303,7 @@ impl Workspace {
                     .child(if state.error.is_empty() {
                         status.to_owned()
                     } else {
-                        state.error.clone()
+                        diagnostic(&state.error).to_owned()
                     }),
             )
             .child(

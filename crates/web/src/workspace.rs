@@ -85,6 +85,7 @@ struct Workspace {
     live: Streams,
     error: Option<String>,
     offline: bool,
+    retry_tick: std::cell::Cell<bool>,
     pending: Option<Value>,
     outbox: Outbox,
     uploads: HashMap<String, Vec<Upload>>,
@@ -103,7 +104,49 @@ struct Workspace {
     activities: activity::Expansions,
 }
 
+fn diagnostic(message: &str) -> &str {
+    if crate::appearance::current().english {
+        crate::translation::lookup(message).unwrap_or(message)
+    } else {
+        crate::translation::german_error(message)
+    }
+}
+
 impl Workspace {
+    fn retry_label(&self, retry: &zentrale_engine::receipt::ModelRetry) -> String {
+        let remaining = retry
+            .retry_at_millis
+            .saturating_sub(web_sys::js_sys::Date::now() as u64);
+        let seconds = remaining.div_ceil(1000);
+        let label = if seconds == 0 || seconds > u64::from(retry.delay_seconds) {
+            // A skewed client clock cannot provide an accurate countdown.
+            crate::translation::fill(
+                tr("Versuch {} von {} nach {} s Pause"),
+                &[&retry.attempt, &retry.max_attempts, &retry.delay_seconds],
+            )
+        } else {
+            if let Some(notify) = self.web.notify.clone()
+                && !self.retry_tick.replace(true)
+            {
+                let tick = Closure::once_into_js(move || notify(Event::RetryTick));
+                if crate::browser::window()
+                    .set_timeout_with_callback_and_timeout_and_arguments_0(
+                        tick.unchecked_ref(),
+                        ((remaining - 1) % 1000 + 1) as i32,
+                    )
+                    .is_err()
+                {
+                    self.retry_tick.set(false);
+                }
+            }
+            crate::translation::fill(
+                tr("Versuch {} von {} in {} s"),
+                &[&retry.attempt, &retry.max_attempts, &seconds],
+            )
+        };
+        format!("{} · {label}", diagnostic(&retry.reason))
+    }
+
     fn message_rows(
         &self,
         mut history: gpui_kit::Stateful<gpui_kit::Div>,
@@ -232,6 +275,7 @@ impl Workspace {
                     self.error = None;
                 }
             }
+            Event::RetryTick => self.retry_tick.set(false),
             Event::DraftChanged => {}
             Event::HomeModel(model) => {
                 if let Some(draft) = &mut self.private_draft {
@@ -1113,10 +1157,17 @@ impl Render for Workspace {
             running && agent.and_then(|a| a.error.as_deref()) == Some("MicroVM wird gestartet …");
         let phase = chat.agent_run_state.as_ref().map(|r| r.phase.as_str());
         let retrying = phase == Some("retrying_turn") && (running || private_busy);
+        let retry = chat
+            .agent_run_state
+            .as_ref()
+            .filter(|_| retrying)
+            .and_then(|run| run.retry.as_ref())
+            .map(|info| self.retry_label(info));
         let error = agent
             .filter(|_| !starting_vm && !retrying)
             .and_then(|a| a.error.as_deref())
-            .filter(|s| !s.is_empty());
+            .filter(|s| !s.is_empty())
+            .map(diagnostic);
         let streaming = live.is_some()
             || chat
                 .messages
@@ -1258,7 +1309,11 @@ impl Render for Workspace {
             } else {
                 &[]
             },
-            progress.or(error).filter(|_| transcript_visible),
+            retry
+                .as_deref()
+                .or(progress)
+                .or(error)
+                .filter(|_| transcript_visible),
         );
         if reviewer {
             history = history.child(button(
@@ -1281,7 +1336,9 @@ impl Render for Workspace {
                 None,
             )));
         }
-        if let Some(label) = progress {
+        if let Some(label) = retry {
+            history = history.child(response::retry(label));
+        } else if let Some(label) = progress {
             history = if let Some(text) = thinking.filter(|_| label == tr("Denkt nach …")) {
                 history.child(response::thinking(text))
             } else {

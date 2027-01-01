@@ -6,7 +6,7 @@ root=/var/tmp/agent
 dnf5 -y --installroot="$root" --releasever=45 --use-host-config \
     --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
     install fedora-release-container fedora-repos dnf5 bash coreutils-single curl-minimal ca-certificates \
-    findutils ripgrep grep gawk sed diffutils patch tar gzip git-core openssh-clients python3 libgcc libstdc++
+    findutils ripgrep grep gawk sed diffutils patch tar gzip git-core openssh-clients python3 poppler-utils libgcc libstdc++
 install -Dm755 /opt/worker/zentrale "$root/opt/zentrale/worker/zentrale"
 # Build the pinned source used by OpenWrt. Build tools stay in this builder VM.
 net_source=$(mktemp -d)

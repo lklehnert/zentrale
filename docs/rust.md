@@ -238,7 +238,7 @@ decrypts the contents inside its TEE and forwards them over an attested
 connection to Phala inference. Zentrale requires zero data retention and
 checks the signed receipt for verified upstream serving. It streams
 authenticated answer and thinking text into a transient preview. A failed receipt
-withdraws the preview before retry. Only a successful final response can
+withdraws the preview. Only a successful final response can
 produce messages, usage or Goose tool calls. NEAR AI requires a verified GPU
 model and a model-signed response. It prefers X-Wing with ML-DSA-65 and uses
 X25519 with Ed25519 when the selected model has no matching post-quantum
@@ -322,12 +322,20 @@ a command, the model receives an unknown outcome and can inspect the
 workspace. Budget accounting, the Humanizer reviewer and retries use the
 same provider client. Side questions have no MCP extension.
 
-Regular and private chats, side questions, VM starts and Smaug calls use the
-same recovery schedule. Repeatable work retries after 1, 5, 10, 30, 90 and
-300 seconds. A required user action or revoked access ends the attempt
-immediately. A failed tool can report its error to the model so the rest
-of the chat can continue. Retrying a model response never executes an
-already accepted tool receipt again.
+Regular chats, private chats and side questions retry a failed model step
+at most twice, after 4 and 8 seconds. These pauses are separate from request
+runtime. The chat shows the reason, attempt number and remaining wait.
+Temporary failures include interrupted streams, unavailable verification
+services, HTTP 408, 425, 429 and server errors. Other HTTP client errors
+such as 413 stop immediately. A regular chat retains the blocked input for
+manual recovery. The retry schedule for message delivery is independent.
+Retrying a model step preserves the receipts of completed tools.
+
+A shell command has 120 seconds in the guest. The host allows another
+30 seconds for termination and delivery of the result. A confirmed timeout
+includes partial output. If the result is unknown, the next VM tool can
+reconnect and inspect the workspace. The same unconfirmed command stays
+blocked until a new user instruction.
 
 Imported Codex state is retained solely for migration. It is never executed
 or loaded as a Goose profile.
@@ -339,8 +347,13 @@ attachment has its own numbered directory, and the model receives the
 exact path with the message. A VM starts when a tool needs it. The worker
 copies the files from the active input into its temporary memory, where
 they last for the turn. Use the persistent working directory for edits
-and copies you want to keep. Text, images and PDFs can also enter the model
-request directly. Other binary uploads enter the request as file references.
+and copies you want to keep. Text and images can also enter the model
+request directly. For Chat Completions, PDFs up to 4 MiB combined across
+the active inputs are included directly. Larger sets and all PDFs on the
+ChatGPT plan require a VM. The model receives file references and can read
+selected pages with the included Poppler tools. Other binary uploads enter
+the request as file references. Uploads to the VM have a five-minute limit
+and each chunk must finish within 45 seconds.
 
 Regular and private chats use `deliver_file` to send a download. Supply
 a filename and a relative `path` to a regular file in the VM workspace.

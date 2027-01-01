@@ -19,6 +19,7 @@ pub struct History {
     pub busy: bool,
     pub error: String,
     pub reasoning_preview: String,
+    pub retry: Option<zentrale_engine::receipt::ModelRetry>,
     model_name: String,
     provider_brand: String,
 }
@@ -79,6 +80,9 @@ impl History {
         else {
             return;
         };
+        self.retry = frame
+            .get("retry")
+            .and_then(|info| serde_json::from_value(info.clone()).ok());
         let text = frame["text"].as_str().unwrap_or_default();
         if kind == "reasoning_preview" {
             if q.answer.is_empty() {
@@ -121,6 +125,7 @@ impl History {
     }
 
     pub fn close(&mut self) {
+        self.retry = None;
         self.reasoning_preview.clear();
         if self.busy
             && let Some(q) = self.entries.last_mut()
@@ -162,7 +167,10 @@ mod tests {
         assert_eq!(h.entries[0].answer, "preview");
         h.entries[0].formatted.set(Vec::new()).unwrap();
         assert!(!h.ask("duplicate", |_| panic!()));
+        h.receive(json!({"type":"reset","id":id,"text":"","retry":{"reason":"Timeout","attempt":2,"maxAttempts":3,"delaySeconds":4,"retryAtMillis":5000}}));
+        assert_eq!(h.retry.as_ref().unwrap().delay_seconds, 4);
         h.receive(json!({"type":"reset","id":id,"text":""}));
+        assert!(h.retry.is_none());
         assert!(h.entries[0].answer.is_empty());
         assert!(h.entries[0].formatted.get().is_none());
         h.receive(json!({"type":"done","id":id,"text":"confirmed","durationMillis":2700}));

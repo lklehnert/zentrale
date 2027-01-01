@@ -49,16 +49,41 @@ pub(super) enum Failure {
 }
 
 impl Failure {
+    pub(super) fn into_error(self) -> crate::Error {
+        match self {
+            Self::EvidenceUnavailable => crate::Error::EvidenceUnavailable,
+            Self::Http(408 | 425 | 429 | 500..=599)
+            | Self::Connection
+            | Self::TimedOut
+            | Self::SdkIdle(_)
+            | Self::Deadline
+            | Self::Invalid => crate::Error::Invalid(self.message()),
+            _ => crate::Error::ActionRequired(self.message()),
+        }
+    }
+
     pub fn message(self) -> &'static str {
         match self {
             Self::Connection => "Die Verbindung zum Modellanbieter ist fehlgeschlagen.",
             Self::TimedOut => "Der Modellanbieter hat nicht rechtzeitig geantwortet.",
             Self::SdkIdle(phase) => phase.timeout_message(),
             Self::Deadline => "Die Modellanfrage hat die maximale Laufzeit überschritten.",
-            Self::Http(401 | 403) => "Der Modellanbieter hat den Zugriff verweigert.",
+            Self::Http(401 | 403) => {
+                "Der Modellanbieter hat den Zugriff verweigert. Prüfe den API-Schlüssel und die Modellfreigabe."
+            }
+            Self::Http(404) => {
+                "Der Modellanbieter findet das Modell oder den Endpunkt nicht. Prüfe die Konfiguration oder wechsle das Modell."
+            }
+            Self::Http(408) => {
+                "Der Modellanbieter hat die Anfrage wegen Zeitüberschreitung beendet."
+            }
+            Self::Http(425) => "Der Modellanbieter ist noch nicht bereit.",
+            Self::Http(413) => {
+                "Die Anfrage ist für den Modellanbieter zu groß (HTTP 413). Kürze den Verlauf oder sende weniger oder kleinere Anhänge."
+            }
             Self::Http(429) => "Der Modellanbieter begrenzt derzeit die Anfragen.",
             Self::Http(400..=499) | Self::Rejected => {
-                "Der Modellanbieter hat die Anfrage abgelehnt."
+                "Der Modellanbieter hat die Anfrage abgelehnt. Prüfe die Eingabe oder wechsle das Modell."
             }
             Self::Http(_) => "Der Modellanbieter meldet einen Serverfehler.",
             Self::Invalid => "Das Modell hat keine vollständige Antwort geliefert.",
@@ -154,9 +179,9 @@ pub(super) async fn call(
         return Err(Failure::Connection);
     }
     let _tunnel = routes.bind(request.network, &mut cmd).await?;
-    if protocol == Protocol::Responses {
-        cmd.args(["--write-out", "\nZentrale-HTTP:%{http_code}\n"]);
-    }
+    // With --fail curl suppresses the response body. Preserve the HTTP
+    // status for Chat Completions as well as Responses.
+    cmd.args(["--write-out", "\nZentrale-HTTP:%{http_code}\n"]);
     let mut child = cmd
         .args([
             "--no-buffer",
@@ -172,10 +197,15 @@ pub(super) async fn call(
         .stdin(Stdio::piped())
         .spawn()?;
     let bytes = Zeroizing::new(serde_json::to_vec(body).map_err(|_| Failure::Rejected)?);
-    child.stdin.take().unwrap().write_all(&bytes).await?;
+    if let Err(error) = child.stdin.take().unwrap().write_all(&bytes).await
+        && error.kind() != std::io::ErrorKind::BrokenPipe
+    {
+        return Err(error.into());
+    }
     drop(bytes);
     let mut lines = BufReader::new(child.stdout.take().unwrap().take(16 * 1024 * 1024 + 1)).lines();
     let mut bytes = 0;
+    let mut http = None;
     let mut stream = Stream::default();
     let mut last = 0;
     let mut reasoning = 0;
@@ -188,24 +218,23 @@ pub(super) async fn call(
         if bytes > 16 * 1024 * 1024 {
             return Err(Failure::Invalid);
         }
-        if protocol == Protocol::Responses
-            && let Some(status) = line
-                .as_deref()
-                .and_then(|s| s.strip_prefix("Zentrale-HTTP:"))
-            && let Ok(status) = status.parse::<u16>()
-            && status >= 400
+        if let Some(status) = line
+            .as_deref()
+            .and_then(|s| s.strip_prefix("Zentrale-HTTP:"))
+            .and_then(|s| s.parse::<u16>().ok())
         {
-            return Err(if status == 401 {
-                Failure::PlanSignIn
-            } else {
-                Failure::Http(status)
-            });
+            http = Some(status);
+            continue;
         }
         if line.is_none() {
             let status = child.wait().await?;
             if !status.success() {
                 return Err(match status.code() {
-                    Some(22) => Failure::Rejected,
+                    Some(22) => match http {
+                        Some(401) if protocol == Protocol::Responses => Failure::PlanSignIn,
+                        Some(code @ 400..=599) => Failure::Http(code),
+                        _ => Failure::Rejected,
+                    },
                     Some(28) => Failure::TimedOut,
                     _ => Failure::Connection,
                 });
@@ -234,6 +263,11 @@ pub(super) async fn call(
             if protocol == Protocol::Responses {
                 return responses::reply(&event);
             }
+            // Some Chat Completions providers report the failure in the
+            // stream after having already sent HTTP 200.
+            if let Some(status) = stream_status(&event["failure"]) {
+                return Err(Failure::Http(status));
+            }
             return Ok(Reply {
                 result: event["result"].clone(),
                 functions: stream.take_functions(),
@@ -241,6 +275,83 @@ pub(super) async fn call(
         }
         if line.is_none() {
             return Err(Failure::Invalid);
+        }
+    }
+}
+
+fn stream_status(failure: &Value) -> Option<u16> {
+    [&failure["error"]["code"], &failure["status"]]
+        .into_iter()
+        .filter_map(|value| {
+            value
+                .as_u64()
+                .and_then(|code| u16::try_from(code).ok())
+                .or_else(|| value.as_str()?.parse().ok())
+        })
+        .find(|code| (400..=599).contains(code))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Error;
+
+    #[test]
+    fn only_temporary_http_errors_can_be_retried() {
+        assert_eq!(stream_status(&json!({"error":{"code":413}})), Some(413));
+        assert_eq!(stream_status(&json!({"error":{"code":"429"}})), Some(429));
+        assert_eq!(stream_status(&json!({"error":{"code":"invalid"}})), None);
+        for code in [400, 401, 403, 404, 413, 422] {
+            assert!(matches!(
+                Failure::Http(code).into_error(),
+                Error::ActionRequired(_)
+            ));
+        }
+        for code in [408, 425, 429, 500, 502, 503, 504] {
+            assert!(matches!(
+                Failure::Http(code).into_error(),
+                Error::Invalid(_)
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn chat_reports_http_status_even_when_curl_discards_the_body() {
+        for status in [413, 429, 502] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let mut endpoint = endpoint::Endpoint::default();
+            endpoint.url = format!(
+                "http://{}/v1/chat/completions",
+                listener.local_addr().unwrap()
+            );
+            let server = tokio::spawn(async move {
+                let (mut client, _) = listener.accept().await.unwrap();
+                let mut bytes = Vec::new();
+                let mut buffer = [0; 512];
+                while !bytes.ends_with(br#"{"model":"fixture"}"#) {
+                    let count = client.read(&mut buffer).await.unwrap();
+                    assert!(count > 0 && bytes.len() < 4096);
+                    bytes.extend_from_slice(&buffer[..count]);
+                }
+                client.write_all(format!("HTTP/1.1 {status} Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+            });
+            let routes = routes::Routes::new(crate::vpn::Controller::unmanaged(None));
+            let result = call(
+                &routes,
+                Request {
+                    endpoint: &endpoint,
+                    body: &json!({"model":"fixture"}),
+                    key: None,
+                    network: Network::Direct,
+                    private: false,
+                    collateral: std::path::Path::new("."),
+                },
+                |_| {},
+                |_| Ok(()),
+            )
+            .await;
+            server.await.unwrap();
+            assert!(matches!(result, Err(Failure::Http(code)) if code == status));
         }
     }
 }

@@ -4140,11 +4140,17 @@ try {
     expect(workerPids()).toEqual([]);
 
     await prompt("retry-empty-tool", "Fehlerhaften Aufruf wiederholen");
-    await expect(conversationPage.locator("#response-status")).toHaveText(
-      "Wird erneut versucht …",
+    await expect(conversationPage.locator("#response-status")).toContainText(
+      "Versuch 2 von 3",
     );
     const retry = await snapshot();
     expect(retry.agentRunState.phase).toBe("retrying_turn");
+    expect(retry.agentRunState.retry).toMatchObject({
+      attempt: 2,
+      maxAttempts: 3,
+      delaySeconds: 4,
+      reason: expect.stringContaining("Werkzeugschritt"),
+    });
     expect(retry.agent.error).toBe("");
     await answer("Fehlerhaften Aufruf wiederholen, eigene Verbindung");
 

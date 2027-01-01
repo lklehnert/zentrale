@@ -13,6 +13,7 @@ use web_sys::{
 };
 
 pub enum Event {
+    RetryTick,
     Side,
     SideInput(bool),
     SideSource(String, String),

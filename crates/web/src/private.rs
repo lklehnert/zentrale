@@ -90,7 +90,9 @@ pub enum Update {
         #[serde(rename = "durationMillis")]
         duration_millis: Option<u64>,
     },
-    Retry,
+    Retry {
+        retry: Option<zentrale_engine::receipt::ModelRetry>,
+    },
     Resuming,
     Error {
         #[serde(default)]
@@ -188,7 +190,7 @@ impl Session {
                 | Update::Message { .. }
                 | Update::Tool { .. }
                 | Update::VmStarting
-                | Update::Retry
+                | Update::Retry { .. }
                 | Update::Done { .. }
                 | Update::Error { .. }
                 | Update::Rejected { more: false, .. }
@@ -316,12 +318,14 @@ impl Session {
             Update::VmStarting => {
                 self.chat.agent_run_state = Some(crate::conversation::Run {
                     phase: "starting_vm".into(),
+                    retry: None,
                 });
             }
-            Update::Retry => {
+            Update::Retry { retry } => {
                 self.chat.messages.retain(|m| !m.streaming);
                 self.chat.agent_run_state = Some(crate::conversation::Run {
                     phase: "retrying_turn".into(),
+                    retry,
                 });
             }
             Update::Resuming => self.chat.agent_run_state = None,
@@ -493,7 +497,18 @@ mod tests {
             .unwrap();
         let latest = &s.chat.messages[0];
         assert!(latest.streaming);
-        s.receive(Update::Retry).unwrap();
+        s.receive(event(json!({"type":"retry","retry":{"reason":"Timeout","attempt":2,"maxAttempts":3,"delaySeconds":4,"retryAtMillis":5000}}))).unwrap();
+        assert_eq!(
+            s.chat
+                .agent_run_state
+                .as_ref()
+                .unwrap()
+                .retry
+                .as_ref()
+                .unwrap()
+                .attempt,
+            2
+        );
         assert_eq!(
             s.chat.agent_run_state.as_ref().unwrap().phase,
             "retrying_turn"

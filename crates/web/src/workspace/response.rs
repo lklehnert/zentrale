@@ -659,6 +659,17 @@ fn render_prose<'a>(
     body
 }
 
+pub(super) fn retry(label: String) -> impl IntoElement {
+    div()
+        .id("response-retry")
+        .flex_shrink_0()
+        .min_w_0()
+        .py_2()
+        .text_sm()
+        .text_color(color(MUTED))
+        .child(label)
+}
+
 pub(super) fn pending(label: &'static str) -> impl IntoElement {
     div()
         .id("response-pending")

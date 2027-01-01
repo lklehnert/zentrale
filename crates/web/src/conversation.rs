@@ -160,6 +160,7 @@ pub struct Goal {
 #[derive(Deserialize)]
 pub struct Run {
     pub phase: String,
+    pub retry: Option<zentrale_engine::receipt::ModelRetry>,
 }
 
 #[derive(Default, Deserialize)]

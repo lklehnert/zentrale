@@ -84,6 +84,19 @@ impl PrivateWorkspace {
         Ok(vm)
     }
 
+    pub fn has_target(&self, db: &Connection) -> Result<bool> {
+        if Local::configured()
+            || self
+                .selection
+                .try_lock()
+                .is_ok_and(|choice| !choice.target.is_empty() || choice.lease.is_some())
+        {
+            return Ok(true);
+        }
+        let user = account(db, &self.owner)?;
+        Ok(super::default_target(db, &user)?.is_some())
+    }
+
     pub fn check(&self, app: &App) -> Result<()> {
         if let Ok(selection) = self.selection.try_lock()
             && let Some(private) = &selection.lease

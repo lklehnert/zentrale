@@ -518,7 +518,7 @@ impl Workspace {
                         }
                     }
                 } else {
-                    result?;
+                    result.map_err(|message| diagnostic(&message).to_owned())?;
                     if ready {
                         self.send_private(false);
                     }

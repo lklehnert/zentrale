@@ -4,7 +4,7 @@ use super::*;
 use serde::{Serialize, de::DeserializeOwned};
 use zentrale_engine::stream::Function;
 
-pub const UNCERTAIN: &str = "The previous tool call may have run before the connection closed. Inspect its effects before repeating it.";
+pub const UNCERTAIN: &str = "The previous tool call may have run. Inspect the workspace with a different command and continue from saved results. Repeating the unconfirmed call is blocked until a new user instruction.";
 
 #[derive(Serialize, Deserialize, PartialEq)]
 struct Destination {

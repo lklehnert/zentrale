@@ -13,6 +13,8 @@ use zentrale_engine::attachments;
 
 const OFFLINE: &str =
     "Die MicroVM konnte nicht verbunden werden. SSH und Worker-Installation prüfen.";
+pub const REPORT_TIMEOUT: &str = "Die MicroVM hat das Ergebnis nicht rechtzeitig bestätigt.";
+const INPUT_TIMEOUT: &str = "Die Übertragung der Anhänge zur MicroVM hat zu lange gedauert. Sende weniger oder kleinere Dateien.";
 const INVALID: &str = "Die MicroVM hat eine ungültige Werkzeugnachricht gesendet.";
 const FAILED: &str = "Der MicroVM-Worker wurde unterbrochen.";
 const LIMIT: usize = 8 * 1024 * 1024;
@@ -84,7 +86,10 @@ impl Session {
             })
             .transpose()?;
         let files: Vec<_> = inputs.iter().map(|(entry, _)| entry).collect();
-        let timeout = Duration::from_secs(if files.is_empty() { 45 } else { 180 });
+        // Allow slow, progressing uploads up to the turn limit. A stuck
+        // connection should fail promptly even for a large set of inputs.
+        let has_files = !files.is_empty();
+        let timeout = Duration::from_secs(if has_files { 300 } else { 45 });
         let shell_batches = tokio::time::timeout(timeout, async {
             write_frame(
                 &mut worker,
@@ -98,13 +103,18 @@ impl Session {
             for (_, file) in inputs.iter() {
                 for bytes in file.bytes().chunks(FILE_CHUNK) {
                     let chunk = Zeroizing::new(Base64::encode_string(bytes));
-                    write_frame(&mut worker, chunk.as_str()).await?;
+                    tokio::time::timeout(
+                        Duration::from_secs(45),
+                        write_frame(&mut worker, chunk.as_str()),
+                    )
+                    .await
+                    .map_err(|_| INPUT_TIMEOUT)??;
                 }
             }
             ack(&mut worker, true).await
         })
         .await
-        .map_err(|_| OFFLINE)??;
+        .map_err(|_| if has_files { INPUT_TIMEOUT } else { OFFLINE })??;
         Ok(Self {
             worker,
             shell_batches,
@@ -175,9 +185,12 @@ impl Session {
             };
             Ok(bytes)
         };
-        tokio::time::timeout(Duration::from_secs(125), report)
+        // Let the worker terminate the process group and return partial
+        // output before the host classifies the outcome as unknown.
+        let timeout = tools::shell::TIME_LIMIT + Duration::from_secs(30);
+        tokio::time::timeout(timeout, report)
             .await
-            .map_err(|_| OFFLINE)?
+            .map_err(|_| REPORT_TIMEOUT)?
     }
 }
 
@@ -372,5 +385,27 @@ pub async fn serve() -> Result<()> {
             .and_then(|_| stdout.write_all(bytes.as_deref().unwrap_or_default()))
             .and_then(|_| stdout.flush())
             .map_err(|_| FAILED)?;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn report_allows_cleanup_after_guest_deadline_and_identifies_silence() {
+        let mut cmd = tokio::process::Command::new("sleep");
+        cmd.arg("300");
+        let mut session = Session {
+            worker: Group::start(cmd, None, OFFLINE).unwrap(),
+            shell_batches: true,
+        };
+        let request = session.report(tools::shell::TOOL, "{}", 100);
+        tokio::pin!(request);
+        tokio::select! {
+            result = &mut request => panic!("premature timeout: {result:?}"),
+            _ = tokio::time::sleep(tools::shell::TIME_LIMIT + Duration::from_secs(6)) => {}
+        }
+        assert!(matches!(request.await, Err(Error::Invalid(REPORT_TIMEOUT))));
     }
 }
