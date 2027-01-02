@@ -4,9 +4,9 @@ import errno
 import hashlib
 import json
 import os
+import platform
 from pathlib import Path
 import re
-import shlex
 import signal
 import shutil
 import socket
@@ -20,24 +20,9 @@ import runner
 
 
 HERE = Path(__file__).resolve().parent
-DEFAULT_PYTHON_PACKAGES = ("openpyxl",)
 
 
-def python_options(arguments):
-    option = "--python-packages="
-    if not arguments or not arguments[0].startswith(option):
-        return DEFAULT_PYTHON_PACKAGES, arguments
-    names = arguments[0][len(option):]
-    names = names.split(",") if names else []
-    if len(names) > 64 or any(
-        not re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9_.-]{0,78}[a-zA-Z0-9])?", name)
-        for name in names
-    ):
-        raise ValueError("invalid PyPI package name")
-    return tuple(sorted({re.sub(r"[-_.]+", "-", name.lower()) for name in names})), arguments[1:]
-
-
-def configuration(selection, packages=DEFAULT_PYTHON_PACKAGES):
+def configuration(selection, *, architecture=None):
     devices = [] if selection in ("cpu", "gpu") else selection.split(",")
     if len(devices) > 16 or len(set(devices)) != len(devices) or any(
         not re.fullmatch(r"[a-f0-9]{4}:[a-f0-9]{2}:[01][a-f0-9]\.[0-7]", device)
@@ -48,11 +33,20 @@ def configuration(selection, packages=DEFAULT_PYTHON_PACKAGES):
         name: (HERE / (name + ".py")).read_text()
         for name in ("init", "guest", "network", "streams", "terminal", "vfio", "nvidia", "packages")
     }
+    # Only the Docker builder supplies an architecture. This entry point
+    # runs on the actual VM host for both local leases and SSH pool members.
+    architecture = architecture or platform.machine()
+    release = json.loads((HERE / "release.json").read_text())
+    arm = release.pop("aarch64", {})
+    if architecture == "aarch64":
+        release.update(arm)
+    elif architecture != "x86_64":
+        raise runner.UnavailableError("unsupported Linux MicroVM host architecture")
+    recipe = hashlib.sha256((HERE / "image.sh").read_bytes())
+    recipe.update(sources["packages"].encode())
     return dict(
-        sources, release=json.loads((HERE / "release.json").read_text()),
-        runnerHash="chat-v1", workerDirectory=str(HERE.parent),
-        buildImage="# Package installer: " + hashlib.sha256(sources["packages"].encode()).hexdigest()
-        + "\nset -- " + shlex.join(packages) + "\n" + (HERE / "image.sh").read_text(),
+        sources, release=release, chatArchitecture=architecture,
+        runnerHash="chat-v1", workerDirectory=str(HERE.parent), imageRecipe=recipe.hexdigest(),
         pool=True, gpu=selection != "cpu", gpuDevices=devices,
     )
 
@@ -177,8 +171,7 @@ def private_lease(chat):
             shutil.rmtree(root)
 
 
-def serve(action, chat, selection, gateway=None, proxy=None, ram=None, lease_owner=None,
-          packages=DEFAULT_PYTHON_PACKAGES):
+def serve(action, chat, selection, gateway=None, proxy=None, ram=None, lease_owner=None):
     if action not in ("setup", "preflight", "check", "serve", "terminal", "usage", "clear") or not re.fullmatch("[0-9a-f]{64}", chat):
         raise ValueError("invalid worker request")
     os.umask(0o077)
@@ -201,12 +194,12 @@ def serve(action, chat, selection, gateway=None, proxy=None, ram=None, lease_own
             lease.bind(f"\0zentrale-{os.getuid()}-{chat}")
             return storage(action, root, chat)
     os.nice(max(0, 10 - os.nice(0)))
-    config = runner.resolve_gpu_configuration(configuration(selection, packages))
+    config = runner.resolve_gpu_configuration(configuration(selection))
     kernel = runner.prerequisites(config)
     if action == "preflight":
         # A pool can contain hundreds of machines. Check prerequisites and
         # the worker without allocating a VM and installing Fedora on each.
-        binary = HERE.parent / "zentrale"
+        binary = HERE.parent / "images" / config["chatArchitecture"] / "zentrale"
         os.execl(binary, str(binary), "-vm-worker-version")
     command = "exec /opt/zentrale/worker/zentrale -vm-worker-v2"
     interactive = action == "terminal"
@@ -216,11 +209,14 @@ def serve(action, chat, selection, gateway=None, proxy=None, ram=None, lease_own
     elif action == "check":
         command = (
             "set -e\n"
-            "for tool in curl rg find git python3 uv; do \"$tool\" --version >/dev/null; done\n"
-            "python3 -c 'import sys; assert sys.prefix == \"/opt/zentrale/venv\"'\n"
+            "for tool in curl rg fd file find git python python3 uv uvx jq sqlite3 qpdf; do \"$tool\" --version >/dev/null; done\n"
+            "for tool in pdfinfo pdftotext pdftoppm pdfimages xmllint tree which ps zip unzip xz bzip2 zstd; do command -v \"$tool\" >/dev/null; done\n"
+            "test \"$(printf '{\"n\":42}' | jq -r .n)\" = 42\n"
+            "test \"$(sqlite3 :memory: 'select 21*2')\" = 42\n"
+            "test \"$(file -b --mime-type /usr/bin/bash)\" != application/octet-stream\n"
+            "pdftotext -v >/dev/null 2>&1\n"
+            "python3 -c 'import os, sys; assert sys.prefix == sys.base_prefix and \"VIRTUAL_ENV\" not in os.environ'\n"
         )
-        if packages:
-            command += shlex.join(["uv", "pip", "show", *packages]) + " >/dev/null\n"
         command += "exec /opt/zentrale/worker/zentrale -vm-worker-version"
         if config.get("gpuBackend") == "nvidia":
             test = (HERE / "check_cuda.py").read_text()
@@ -286,11 +282,8 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["import-workspace"] and len(sys.argv) == 4:
         import_workspace(*sys.argv[2:])
         sys.exit(0)
-    if sys.argv[1:2] == ["setup"] and len(sys.argv) >= 3:
-        packages, extra = python_options(sys.argv[3:])
-        if extra:
-            raise ValueError("invalid setup arguments")
-        sys.exit(serve("setup", "0" * 64, sys.argv[2], packages=packages))
+    if sys.argv[1:2] == ["setup"] and len(sys.argv) == 3:
+        sys.exit(serve("setup", "0" * 64, sys.argv[2]))
     if sys.argv[1:2] == ["local"] and len(sys.argv) >= 5:
         _, _, action, chat, ram, *arguments = sys.argv
         selection = "cpu"
@@ -300,7 +293,6 @@ if __name__ == "__main__":
         local = False
         ram = "-"
     lease_owner = None
-    packages, arguments = python_options(arguments)
     if action == "sizes" and not local and selection == "cpu" and not arguments:
         sys.exit(sizes(chat))
     if action == "private-lease" and not local and not arguments:
@@ -319,8 +311,7 @@ if __name__ == "__main__":
     config = network.gateway(*arguments, local=local) if arguments else None
     try:
         sys.exit(serve(action, chat, selection, config, arguments[0] if config else None,
-                       ram=ram if ram != "-" else None, lease_owner=lease_owner,
-                       packages=packages))
+                       ram=ram if ram != "-" else None, lease_owner=lease_owner))
     finally:
         if config and not local:
             Path(arguments[0]).unlink(missing_ok=True)

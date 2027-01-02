@@ -257,6 +257,25 @@ impl Conversation {
                 .is_some_and(|agent| agent.role == "main")
     }
 
+    pub fn retry_input(&self) -> Option<&str> {
+        let agent = self.agent.as_ref()?;
+        if !self.can_write()
+            || agent.role != "main"
+            || matches!(agent.status.as_str(), "running" | "waiting")
+        {
+            return None;
+        }
+        self.agent_inputs
+            .iter()
+            .find(|input| {
+                input.status == "blocked"
+                    || input.status == "paused"
+                        && (matches!(agent.status.as_str(), "error" | "interrupted")
+                            || agent.error.as_deref().is_some_and(|s| !s.is_empty()))
+            })
+            .map(|input| input.id.as_str())
+    }
+
     pub fn can_write(&self) -> bool {
         !self.imported && !self.archived && matches!(self.permission.as_str(), "owner" | "editor")
     }
@@ -425,6 +444,21 @@ mod tests {
         });
         assert!(live.visible(&thread).is_none());
         assert_eq!(live.visible(&other).unwrap().text, "Other thread");
+    }
+
+    #[test]
+    fn retry_targets_a_blocked_turn_even_if_already_delivered() {
+        let mut chat: Conversation = serde_json::from_str(
+            r#"{"permission":"owner","agent":{"role":"main","status":"error","error":"any failure"},
+              "agentInputs":[{"id":"a","text":"read","status":"blocked","deliveredAt":"2027-01-01"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(chat.retry_input(), Some("a"));
+        chat.permission = "viewer".into();
+        assert_eq!(chat.retry_input(), None);
+        chat.permission = "owner".into();
+        chat.agent.as_mut().unwrap().status = "running".into();
+        assert_eq!(chat.retry_input(), None);
     }
 
     #[test]

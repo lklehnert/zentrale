@@ -19,7 +19,8 @@ LIBC = ctypes.CDLL(None, use_errno=True)
 CONTROL = "/run/zentrale-control"
 FEDORA = "/run/fedora"
 CLONE_NEWNS, CLONE_NEWPID, CLONE_NEWNET = 0x20000, 0x20000000, 0x40000000
-SYS_PIVOT_ROOT_X86_64, MNT_DETACH = 155, 2
+SYS_PIVOT_ROOT = {"x86_64": 155, "aarch64": 41}[os.uname().machine]
+MNT_DETACH = 2
 
 
 class Header(ctypes.Structure):
@@ -134,8 +135,10 @@ def execute(request, session, command):
         "ZENTRALE_SANDBOX": "microvm",
     }
     if session.get("chatImage"):
-        environment["VIRTUAL_ENV"] = "/opt/zentrale/venv"
-        environment["PATH"] = environment["VIRTUAL_ENV"] + "/bin:" + environment["PATH"]
+        # The workspace is a separate 9p mount. Share the fast in-guest
+        # cache with run_shell and avoid cross-filesystem hardlink attempts.
+        environment["UV_CACHE_DIR"] = environment["HOME"] + "/.cache/uv"
+        environment["UV_LINK_MODE"] = "copy"
     if request.get("tty"):
         environment["TERM"] = "xterm-256color"
     if request.get("shortChatScript"):
@@ -148,7 +151,7 @@ def execute(request, session, command):
         # mount in the private task namespace for rootless Bubblewrap and Podman.
         # Detach the old root before dropping privileges.
         os.chdir(root)
-        checked(LIBC.syscall(SYS_PIVOT_ROOT_X86_64, b".", b"."), "switch Fedora root mount")
+        checked(LIBC.syscall(SYS_PIVOT_ROOT, b".", b"."), "switch Fedora root mount")
         checked(LIBC.umount2(b".", MNT_DETACH), "detach old VM root")
     os.chdir("/home/zentrale/project")
     for number in (0, 1, 2):

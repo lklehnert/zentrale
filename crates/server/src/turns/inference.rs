@@ -68,6 +68,12 @@ impl Failure {
             Self::TimedOut => "Der Modellanbieter hat nicht rechtzeitig geantwortet.",
             Self::SdkIdle(phase) => phase.timeout_message(),
             Self::Deadline => "Die Modellanfrage hat die maximale Laufzeit überschritten.",
+            Self::Http(400) => {
+                "Der Modellanbieter hat die Anfrage abgelehnt (HTTP 400). Prüfe die Eingabe oder wechsle das Modell."
+            }
+            Self::Http(402) => {
+                "Der Modellanbieter verlangt eine Zahlung (HTTP 402). Prüfe die Abrechnung oder wechsle das Modell."
+            }
             Self::Http(401 | 403) => {
                 "Der Modellanbieter hat den Zugriff verweigert. Prüfe den API-Schlüssel und die Modellfreigabe."
             }
@@ -301,7 +307,7 @@ mod tests {
         assert_eq!(stream_status(&json!({"error":{"code":413}})), Some(413));
         assert_eq!(stream_status(&json!({"error":{"code":"429"}})), Some(429));
         assert_eq!(stream_status(&json!({"error":{"code":"invalid"}})), None);
-        for code in [400, 401, 403, 404, 413, 422] {
+        for code in [400, 401, 402, 403, 404, 413, 422] {
             assert!(matches!(
                 Failure::Http(code).into_error(),
                 Error::ActionRequired(_)

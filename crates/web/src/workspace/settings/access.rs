@@ -102,22 +102,6 @@ impl Preferences {
                     )))
                 })),
             ));
-        } else {
-            content = content.child(group(
-                section(tr("MicroVMs")),
-                panel().child(self.block("vmPythonSettings", cx, |data, _| {
-                    let names = rows(&data["vmPythonSettings"], "packages")
-                        .iter()
-                        .filter_map(Value::as_str)
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    row(tr("Python-Pakete für MicroVMs"), names).child(link(
-                        route,
-                        Detail::Python,
-                        tr("Bearbeiten"),
-                    ))
-                })),
-            ));
         }
         content
     }

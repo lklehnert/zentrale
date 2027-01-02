@@ -67,13 +67,24 @@ jobs:
           useradd --create-home --shell /bin/sh fixture
           runuser -u fixture -- env ZENTRALE_TEST_BROWSER=1 ZENTRALE_GOOSE_BINARY="$ZENTRALE_GOOSE_BINARY" ZENTRALE_TEST_SSHD=/tmp/test-ssh/sshd python3 -B scripts/test_repository.py
   image:
-    name: Single Rust container
-    runs-on: ubuntu-24.04
+    name: Native Zentrale container
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            guest: arm64
+          - runner: ubuntu-24.04-arm
+            guest: amd64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Enable the other Fedora guest architecture
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4
+        with:
+          platforms: ${{ matrix.guest }}
       - name: Build without publishing
         run: |
           docker compose config --quiet
@@ -95,6 +106,28 @@ jobs:
           ready
           docker exec native zentrale -check-goose
           docker exec native zentrale -check-tor
+          docker exec -i -w /opt/zentrale/worker/microvm native python3 -BsE - <<'PY'
+          from pathlib import Path
+          import chat, os, platform, runner, subprocess, tempfile
+          with tempfile.TemporaryDirectory() as work:
+              cache = Path(work)
+              _, native, _ = runner.ensure_ready(cache, chat.configuration("cpu"), None)
+              root = chat.HERE.parent
+              assert native.parent == root / "images" / platform.machine()
+              assert os.path.samefile(root / "zentrale", native.parent / "zentrale")
+              assert not list(cache.iterdir())
+              for arch in ("x86_64", "aarch64"):
+                  config = chat.configuration("cpu", architecture=arch)
+                  _, image, _, _ = runner.bundled_guest(config)
+                  assert image.stat().st_size <= 100 * 1024**2
+                  info = subprocess.check_output(["unsquashfs", "-stat", image], text=True)
+                  assert "Compression zstd" in info
+                  files = subprocess.check_output(["unsquashfs", "-ls", image], text=True).splitlines()
+                  assert not any(path.endswith("/pyvenv.cfg") for path in files)
+                  for tool in ("uv", "uvx", "dnf"):
+                      assert "squashfs-root/usr/local/bin/" + tool in files
+                  print(arch, image.name, image.stat().st_size)
+          PY
           docker exec native sh -ec 'test -x /opt/zentrale/worker/zentrale && test ! -L /opt/zentrale/worker/zentrale'
           docker exec -w /opt/zentrale-inference native node --input-type=module -e 'await Promise.all(["@phala/aci-verifier/node","@nearai/inference-sdk/node","privatemode-ai"].map(name=>import(name)))'
           docker exec native sh -ec 'test -z "$(find /dev/shm -name "zentrale-goose-*" -print -quit)"'

@@ -1163,10 +1163,14 @@ impl Render for Workspace {
             .filter(|_| retrying)
             .and_then(|run| run.retry.as_ref())
             .map(|info| self.retry_label(info));
+        let failed_private = private.and_then(|p| p.session.failed.as_ref());
+        let retry_input = chat.retry_input();
         let error = agent
             .filter(|_| !starting_vm && !retrying)
             .and_then(|a| a.error.as_deref())
+            .or_else(|| failed_private.map(|(_, reason)| reason.as_str()))
             .filter(|s| !s.is_empty())
+            .or_else(|| retry_input.map(|_| "Antwort abgebrochen oder nicht verfügbar."))
             .map(diagnostic);
         let streaming = live.is_some()
             || chat
@@ -1346,12 +1350,36 @@ impl Render for Workspace {
             };
         }
         if let Some(e) = error {
-            history = history.child(
-                div()
-                    .px_4()
-                    .text_color(color((0xad402b, 0xffac99)))
-                    .child(e.to_owned()),
-            );
+            let mut notice = div()
+                .flex()
+                .flex_col()
+                .items_start()
+                .flex_shrink_0()
+                .gap_2()
+                .px_4()
+                .py_2()
+                .child(
+                    div()
+                        .text_color(color((0xad402b, 0xffac99)))
+                        .child(e.to_owned()),
+                );
+            if let Some(input) = retry_input {
+                let args = json!({"agentId":id, "id":input});
+                notice = notice.child(
+                    control("retry-turn", cx, move |this| {
+                        this.request(RESUME, args.clone())
+                    })
+                    .label(tr("Erneut versuchen"))
+                    .disabled(self.offline || self.pending.is_some()),
+                );
+            } else if failed_private.is_some() {
+                notice = notice.child(
+                    control("retry-private", cx, Self::retry_private)
+                        .label(tr("Erneut versuchen"))
+                        .disabled(private_busy || editor_locked),
+                );
+            }
+            history = history.child(notice);
         }
         if writable {
             for input in chat.agent_inputs.iter().filter(|i| i.waiting()) {

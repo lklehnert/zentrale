@@ -61,15 +61,6 @@ fn guest_command(action: &str, scope: &str, device: &str) -> String {
     )
 }
 
-fn vm_command(db: &Connection, action: &str, scope: &str, device: &str) -> Result<String> {
-    let mut command = guest_command(action, scope, device);
-    if let Some(arg) = super::python::worker_arg(db)? {
-        command.push(' ');
-        command.push_str(&quote(&arg));
-    }
-    Ok(command)
-}
-
 #[derive(Clone, PartialEq)]
 pub(crate) struct Machine {
     config: Value,
@@ -233,7 +224,7 @@ impl Machine {
         target: &str,
     ) -> Result<Group> {
         let device = self.device.as_deref().ok_or(UNAVAILABLE)?;
-        let mut command = vm_command(&store.db, task.name(), &accounts::digest(chat), device)?;
+        let mut command = guest_command(task.name(), &accounts::digest(chat), device);
         let mut forwards = Vec::new();
         if let Some(route) = &network {
             command.push_str(&format!(
@@ -261,21 +252,10 @@ impl Machine {
         let Some(device) = self.device.as_deref() else {
             return false;
         };
-        let command = app.store().and_then(|store| {
-            vm_command(
-                &store.db,
-                "preflight",
-                &accounts::digest("preflight"),
-                device,
-            )
-        });
-        if let Ok(command) = command {
-            self.run(app, &command, 1024, Duration::from_secs(12))
-                .await
-                .is_ok_and(|r| r.strip_suffix(b"\n") == Some(crate::vm_worker::VERSION.as_bytes()))
-        } else {
-            false
-        }
+        let command = guest_command("preflight", &accounts::digest("preflight"), device);
+        self.run(app, &command, 1024, Duration::from_secs(12))
+            .await
+            .is_ok_and(|r| r.strip_suffix(b"\n") == Some(crate::vm_worker::VERSION.as_bytes()))
     }
 
     pub(crate) async fn storage(&self, app: &App, chat: &str, clear: bool) -> Result<Value> {
@@ -429,19 +409,11 @@ pub async fn probe(app: &App, peer: &Value, pool: bool) -> Value {
         let worker = if pool {
             target.ready(app).await
         } else if let (Some(device), Ok(scope)) = (target.device.as_deref(), id()) {
-            let command = app.store().and_then(|store| {
-                vm_command(&store.db, "check", &accounts::digest(&scope), device)
-            });
-            if let Ok(command) = command {
-                target
-                    .run(app, &command, 1024, VM_START)
-                    .await
-                    .is_ok_and(|r| {
-                        r.strip_suffix(b"\n") == Some(crate::vm_worker::VERSION.as_bytes())
-                    })
-            } else {
-                false
-            }
+            let command = guest_command("check", &accounts::digest(&scope), device);
+            target
+                .run(app, &command, 1024, VM_START)
+                .await
+                .is_ok_and(|r| r.strip_suffix(b"\n") == Some(crate::vm_worker::VERSION.as_bytes()))
         } else {
             false
         };

@@ -41,7 +41,7 @@ impl Area {
                 "Verbrauch aller Konten. Jeder Modellaufruf zählt den mitgesendeten Verlauf mit."
             }
             Usage => "Bei jedem Modellaufruf zählt auch der mitgesendete Chatverlauf.",
-            Work if global => "Gemeinsame Maschinen, Pools und Python-Pakete für neue MicroVMs.",
+            Work if global => "Gemeinsame Maschinen und Pools.",
             Work => "Deine Maschinen, Pools und die Dateien deiner Chats.",
             Git => "Deine Identität für Commits und der Zugriff auf Repositories.",
             Accounts => "Verwalte Konten, Rollen, Monatslimits und Maschinenfreigaben.",
@@ -83,7 +83,6 @@ impl SettingsRoute {
             Some(Detail::Instructions) => "Systemanweisungen",
             Some(Detail::Private) => "Private Chats",
             Some(Detail::Storage) => "Arbeitsverzeichnisse",
-            Some(Detail::Python) => "Python-Pakete für MicroVMs",
             Some(Detail::Web) => "Websuche",
             Some(Detail::Humanizer) => "Textüberarbeitung",
         })
@@ -111,7 +110,6 @@ impl SettingsRoute {
             Some(Detail::Instructions) => system_prompt(),
             Some(Detail::Private) => models::private_settings(),
             Some(Detail::Storage) => storage::open(),
-            Some(Detail::Python) => vm_python(),
             Some(Detail::Web) => web_search(),
             Some(Detail::Humanizer) => models::humanizer(),
             None if self.selected() == Accounts => overview(),
@@ -194,7 +192,6 @@ impl Workspace {
                         Detail::Defaults => "Auto-Approver",
                         Detail::Vpn => "WireGuard",
                         Detail::Shares => "DomainShare",
-                        Detail::Python => "PyPI, MicroVM",
                         Detail::Instructions => "Systemprompt",
                         Detail::Humanizer => "Humanizer, Smaug",
                         _ => "",

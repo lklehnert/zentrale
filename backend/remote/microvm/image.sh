@@ -1,14 +1,32 @@
 #!/bin/sh
-# Runs only in a clean Fedora builder VM. Nothing from a chat is attached.
+# Build-time only. Shells and agents create their own environments in the guest.
 set -eu
-dnf5 -y --setopt=install_weak_deps=False install squashfs-tools gcc glibc-static gzip make tar xz
 root=/var/tmp/agent
+
+# Finish the image on the native builder, after the architecture-specific
+# package installation. Only this step needs the current Rust executable.
+pack() {
+    install -Dm755 "$1" "$root/opt/zentrale/worker/zentrale"
+    mksquashfs "$root" "$2" \
+        -noappend -no-xattrs -comp zstd -Xcompression-level 15 -b 256K -processors 3 -no-progress \
+        -wildcards -e 'var/cache/*' 'var/log/*' \
+            'usr/share/locale' 'usr/share/i18n' 'usr/lib*/python*/__pycache__' \
+            'usr/lib*/python*/*/__pycache__' 'etc/machine-id'
+}
+
+case "${1-}" in
+    --pack) pack "$2" "$3"; exit ;;
+    --prepare) test "$#" = 1 || exit 2 ;;
+    *) exit 2 ;;
+esac
+dnf5 -y --setopt=install_weak_deps=False install gcc glibc-static gzip make tar xz
 dnf5 -y --installroot="$root" --releasever=45 --use-host-config \
     --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
     install fedora-release-container fedora-repos dnf5 bash coreutils-single curl-minimal ca-certificates \
-    findutils ripgrep grep gawk sed diffutils patch tar gzip git-core openssh-clients python3 poppler-utils libgcc libstdc++
-install -Dm755 /opt/worker/zentrale "$root/opt/zentrale/worker/zentrale"
-# Build the pinned source used by OpenWrt. Build tools stay in this builder VM.
+    findutils ripgrep fd-find file tree grep gawk sed diffutils patch which procps-ng \
+    tar gzip xz bzip2 zstd zip unzip jq sqlite poppler-utils qpdf \
+    git-core openssh-clients python3 python-unversioned-command libgcc libstdc++
+# Build the pinned source used by OpenWrt. Build tools stay in this Docker stage.
 net_source=$(mktemp -d)
 trap 'rm -rf -- "$net_source"' EXIT
 curl --fail --silent --show-error --location --proto '=https' --max-time 120 \
@@ -20,17 +38,23 @@ make -s -j3 -C "$net_source" ENABLE_STATIC=1
 install -Dm755 "$net_source/bin/hev-socks5-tunnel" "$root/opt/zentrale/worker/hev-socks5-tunnel"
 install -Dm644 "$net_source/LICENSE" "$root/usr/share/licenses/hev-socks5-tunnel/License"
 
-# Build the shared environment with Fedora's existing Python and a pinned uv.
-# Use Fedora's interpreter without seeding pip or keeping a package cache.
+# Install Astral's pinned tools without creating a venv or touching PyPI.
 uv_version=0.14.0
 uv_archive="$net_source/uv.tar.gz"
-uv_platform=uv-x86_64-unknown-linux-gnu
+case "$(uname -m)" in
+    x86_64) uv_sha=5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9 ;;
+    aarch64) uv_sha=8c02faed8eca1fba99194a9ee56c4795ff78d894bb28559cc2898257d7a88fef ;;
+    *) exit 1 ;;
+esac
+uv_platform=uv-$(uname -m)-unknown-linux-gnu
 curl --fail --silent --show-error --location --proto '=https' --max-time 120 \
     "https://github.com/astral-sh/uv/releases/download/$uv_version/$uv_platform.tar.gz" \
     -o "$uv_archive"
-printf '%s  %s\n' 5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9 "$uv_archive" | sha256sum -c
-tar -xzf "$uv_archive" -C "$net_source" "$uv_platform/uv"
-install -Dm755 "$net_source/$uv_platform/uv" "$root/usr/local/bin/uv"
+printf '%s  %s\n' "$uv_sha" "$uv_archive" | sha256sum -c
+tar -xzf "$uv_archive" -C "$net_source" "$uv_platform/uv" "$uv_platform/uvx"
+for tool in uv uvx; do
+    install -Dm755 "$net_source/$uv_platform/$tool" "$root/usr/local/bin/$tool"
+done
 uv_licenses="$root/usr/share/licenses/uv"
 install -d "$uv_licenses"
 for license in LICENSE-APACHE LICENSE-MIT; do
@@ -43,24 +67,5 @@ c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4  LICENSE-APACHE
 1cc45f0d9906624c92d834f7890c75f1f6fc6e5216743a8a26cb089dd0ca72b3  LICENSE-MIT
 CHECKSUMS
 )
-chroot "$root" /usr/local/bin/uv --no-config --no-python-downloads venv \
-    --python /usr/bin/python3 /opt/zentrale/venv
-if [ "$#" -gt 0 ]; then
-    cp -L --remove-destination /etc/resolv.conf "$root/etc/resolv.conf"
-    chroot "$root" /usr/local/bin/uv --no-config --no-python-downloads --no-cache pip install \
-        --python /opt/zentrale/venv/bin/python --default-index https://pypi.org/simple \
-        --link-mode=copy -- "$@"
-    rm -f "$root/etc/resolv.conf"
-fi
-# The VM has one unprivileged user with a machine-specific UID. Directory
-# permissions let uv add or replace packages in this VM's RAM overlay.
-find "$root/opt/zentrale/venv" -type d -exec chmod a+w {} +
 install -Dm755 /opt/worker/microvm/packages.py "$root/usr/local/bin/dnf"
 ln -s dnf "$root/usr/local/bin/dnf5"
-
-# Discard download caches and logs, while retaining the RPM database for installs.
-mksquashfs "$root" /home/zentrale/project/agent.squashfs \
-    -noappend -no-xattrs -comp xz -b 256K -processors 3 -no-progress \
-    -wildcards -e 'var/cache/*' 'var/log/*' \
-        'usr/share/locale' 'usr/share/i18n' 'usr/lib*/python*/__pycache__' \
-        'usr/lib*/python*/*/__pycache__' 'etc/machine-id'

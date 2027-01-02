@@ -151,22 +151,36 @@ pub fn wake(app: App, agent: String, interrupt: bool) {
         }
     });
 }
-pub fn control(db: &Connection, agent: &str, action: &str, id: &str) -> Result<()> {
+/// Return whether the worker needs a wake-up. A repeated retry must not
+/// interrupt an already resumed generation or enqueue a second instruction.
+pub fn control(db: &Connection, agent: &str, action: &str, id: &str) -> Result<bool> {
     if action == "cancelInput" {
         if db.execute("UPDATE work_queue SET data=json_set(data,'$.status','cancelled') WHERE kind='agent_input' AND parent_id=? AND id=? AND state IN ('queued','pending','paused','blocked') AND data->>'deliveredAt'=?",[agent,id,chat::ZERO])?!=1{
             return Err("Nachricht bereits zugestellt.".into())
         }
-        return Ok(());
+        return Ok(false);
     }
     let tx = db.unchecked_transaction()?;
     if action == "stopAgent" {
         pause(&tx, agent)?;
     } else {
-        tx.execute("UPDATE work_queue SET data=json_set(data,'$.status',CASE WHEN data->>'deliveredAt'<>? THEN 'active' WHEN data->>'mode'='queue' THEN 'queued' ELSE 'pending' END) WHERE kind='agent_input' AND parent_id=? AND state IN ('paused','blocked')",[chat::ZERO,agent])?;
+        let resumed = tx.execute(
+            "UPDATE work_queue SET data=json_set(data,'$.status',CASE
+                 WHEN data->>'deliveredAt'<>?1 THEN 'active'
+                 WHEN data->>'mode'='queue' THEN 'queued' ELSE 'pending' END,
+                 '$.resumedAt',CASE WHEN data->>'deliveredAt'<>?1 THEN ?4 END)
+             WHERE kind='agent_input' AND parent_id=?2 AND state IN ('paused','blocked')
+               AND (?3='' OR EXISTS(SELECT 1 FROM work_queue
+                   WHERE kind='agent_input' AND parent_id=?2 AND id=?3 AND state IN ('paused','blocked')))",
+            [chat::ZERO, agent, id, &iso(&timestamp(&tx)?)],
+        )?;
+        if resumed == 0 && !id.is_empty() {
+            return Ok(false);
+        }
         status(&tx, agent, "idle", "")?;
     }
     tx.commit()?;
-    Ok(())
+    Ok(true)
 }
 
 pub fn pause(db: &Connection, agent: &str) -> Result<()> {
@@ -697,10 +711,11 @@ fn record(
             message["content"] = text.into();
             message["modelName"] = model_name.into();
             message["providerBrand"] = brand.into();
-            // Steering can restart inference without ending the active turn.
+            // Steering stays in the same turn. A manual retry starts a new
+            // attempt, so don't include time spent waiting for a user click.
             let duration: Option<i64> = tx.query_row(
                 "SELECT CAST(round(1000 * (unixepoch(?2,'subsec') -
-                    min(unixepoch(data->>'deliveredAt','subsec')))) AS INTEGER)
+                    min(unixepoch(coalesce(data->>'resumedAt',data->>'deliveredAt'),'subsec')))) AS INTEGER)
                  FROM work_queue WHERE parent_id=?1 AND kind='agent_input'
                     AND state='active' AND data->>'deliveredAt'<>?3",
                 (agent, &at, chat::ZERO),
@@ -1362,6 +1377,37 @@ fn finish(
 #[cfg(test)]
 mod retry_tests {
     use super::*;
+
+    #[test]
+    fn manual_retry_keeps_the_receipt_and_does_not_interrupt_a_second_time() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(
+            r#"CREATE TABLE conversations(kind,id,data);
+               CREATE TABLE work_queue(kind,parent_id,id,data,state AS (data->>'status'));
+               INSERT INTO conversations VALUES('agent','a','{"status":"error","error":"failure"}');
+               INSERT INTO work_queue VALUES('agent_input','a','r',
+                 '{"status":"blocked","deliveredAt":"2027-01-01","attachmentIds":["pdf"]}');"#,
+        )
+        .unwrap();
+        assert!(!control(&db, "a", "resumeInputs", "stale").unwrap());
+        assert!(control(&db, "a", "resumeInputs", "r").unwrap());
+        let resumed: bool = db.query_row(
+            "SELECT data->>'deliveredAt'='2027-01-01' AND data->>'resumedAt' IS NOT NULL FROM work_queue",
+            [], |row| row.get(0)
+        ).unwrap();
+        assert!(resumed);
+        status(&db, "a", "running", "").unwrap();
+        assert!(!control(&db, "a", "resumeInputs", "r").unwrap());
+        let row: (String, String, String) = db
+            .query_row(
+                "SELECT state,work_queue.data->>'$.attachmentIds[0]',conversations.data->>'status'
+             FROM work_queue,conversations",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(row, ("active".into(), "pdf".into(), "running".into()));
+    }
 
     #[tokio::test(start_paused = true)]
     async fn repeated_outages_stop_after_two_visible_waits() {

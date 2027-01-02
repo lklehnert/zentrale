@@ -19,6 +19,12 @@ class MailboxStream:
     def __init__(self, directory, name, cancelled=lambda: False):
         self.directory = Path(directory)
         self.name = name
+        if name == "stdin":
+            # One Base64-encoded 256 KiB attachment frame fits in a single
+            # 9p file. Keep queued input under the same 2 MiB limit. Leave
+            # stdout/stderr depth alone for commands with many small writes.
+            self.CHUNK_BYTES = 384 * 1024
+            self.QUEUED_CHUNKS = 5
         self.sequence = 0
         self.cancelled = cancelled
 

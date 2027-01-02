@@ -2,18 +2,22 @@
 
 [Setup and operation](rust.md#remote-workers), [Chat networking](vpn-and-private-chats.md)
 
-Workers need x86-64 Linux, accessible `/dev/kvm`, QEMU with the `microvm`
-machine, `qemu-img`, Python 3.10+ with LZMA support, `mkfs.ext4`, `tar`,
-`modprobe` and `depmod`. Make the host kernel readable by the worker
-or allow it to download the verified guest kernel on first use. Remote
-workers need an SSH account with stream-local forwarding enabled for
-VPN and Tor.
+CPU workers need x86-64 or ARM64 Linux, accessible `/dev/kvm`, QEMU
+with the `microvm` machine on x86-64 or `virt` on ARM64, `qemu-img`, Python
+3.10+ with LZMA support, `mkfs.ext4`, `tar`, `mount`, `bash`, `modprobe` and
+either `file` or `strings` on x86-64. ARM64 always needs `strings`.
+Remote workers need an SSH account
+with stream-local forwarding enabled for VPN and Tor.
 
-Zentrale builds and caches the Fedora runtime per machine. Each lease boots
-its own VM from the read-only base. An idle chat can open a terminal in
-its existing workspace.
+Install the [worker bundle from the Zentrale container](rust.md#remote-workers).
+It includes a matching guest kernel and read-only Fedora base. The
+worker chooses the guest on the host running QEMU, independently of
+the architecture of the Zentrale server. Each lease
+boots its own VM. An idle chat can open a terminal in its existing workspace.
 
 ## GPU passthrough
+
+GPU passthrough requires an x86-64 worker.
 
 Enable GPU in the machine settings to use a device already assigned to
 VFIO or an accessible NVIDIA host driver through

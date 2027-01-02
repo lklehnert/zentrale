@@ -93,11 +93,9 @@ impl Workspace {
             }
             Work => {
                 scoped("machines");
-                get(if route.global {
-                    "vmPythonSettings"
-                } else {
-                    "agentWorkspaces"
-                });
+                if !route.global {
+                    get("agentWorkspaces");
+                }
             }
             Usage => {
                 let (from, to) = self.preferences.period.range();

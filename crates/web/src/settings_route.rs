@@ -32,7 +32,6 @@ pub(crate) enum Detail {
     Instructions,
     Private,
     Storage,
-    Python,
     Web,
     Humanizer,
 }
@@ -53,7 +52,6 @@ impl Detail {
             Self::Instructions => "conversations/instructions",
             Self::Private => "conversations/private",
             Self::Storage => "conversations/workspaces",
-            Self::Python => "conversations/python",
             Self::Web => "models/search",
             Self::Humanizer => "models/humanizer",
         }
@@ -80,7 +78,7 @@ impl Area {
             Models if global => &[Detail::Releases, Detail::Providers],
             Models => &[Detail::Defaults, Detail::Providers],
             Usage => &[Detail::Report],
-            Work if global => &[Detail::Python],
+            Work if global => &[],
             Work => &[Detail::Storage],
             Git => &[Detail::Identity, Detail::GitProviders],
             Accounts => &[],
@@ -163,6 +161,7 @@ impl SettingsRoute {
         }
         Some(match rest {
             "machines/hosts" | "machines/pools" => route.select(Work),
+            "conversations/python" if route.global => route.select(Work),
             "connections" if !route.global => route.select(Git),
             "conversations" if !route.global => route.select(General),
             "users/accounts" if route.global => route.select(Accounts),

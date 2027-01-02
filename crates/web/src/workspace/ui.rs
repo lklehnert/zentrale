@@ -577,7 +577,7 @@ impl Workspace {
                     }));
                     show_actions = false;
                 }
-                "stopped" | "error" | "interrupted" => {
+                "stopped" | "error" | "interrupted" if chat.retry_input().is_none() => {
                     row = row.child(icon_button(Glyph::Play, cx, move |w| {
                         w.request(RESUME, args.clone())
                     }));

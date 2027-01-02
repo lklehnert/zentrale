@@ -51,6 +51,7 @@ class GuestShellTests(unittest.TestCase):
 
     def test_commands_and_terminal_use_clean_guest_environment(self):
         session = {
+            "chatImage": True,
             "workspace": "/host/private/project-id",
             "temporaryDirectory": "/host/private/scratch",
             "uid": 1000,
@@ -89,7 +90,7 @@ class GuestShellTests(unittest.TestCase):
                 if not tooling:
                     chroot.assert_not_called()
                     self.assertEqual([call.args for call in chdir.call_args_list], [(root,), ("/home/zentrale/project",)])
-                    syscall.assert_called_once_with(guest.SYS_PIVOT_ROOT_X86_64, b".", b".")
+                    syscall.assert_called_once_with(guest.SYS_PIVOT_ROOT, b".", b".")
                     umount2.assert_called_once_with(b".", guest.MNT_DETACH)
                     write.assert_called_once_with(Path("/sys/fs/cgroup/zentrale/commands/cgroup.procs"), "0")
                 else:
@@ -103,6 +104,10 @@ class GuestShellTests(unittest.TestCase):
                 self.assertEqual(environment["HOME"], "/root" if guest_root else "/home/zentrale")
                 self.assertEqual(environment["TMPDIR"], "/tmp/zentrale")
                 self.assertEqual(environment["XDG_CACHE_HOME"], "/tmp/zentrale/cache")
+                self.assertNotIn("VIRTUAL_ENV", environment)
+                self.assertNotIn("venv", environment["PATH"])
+                self.assertEqual(environment["UV_LINK_MODE"], "copy")
+                self.assertEqual(environment["UV_CACHE_DIR"], environment["HOME"] + "/.cache/uv")
                 self.assertEqual(
                     environment.get("CONTAINERS_STORAGE_CONF"),
                     None if tooling else "/etc/containers/storage.conf",

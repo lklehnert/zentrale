@@ -311,12 +311,14 @@ struct Session {
     search: bool,
     seen: HashSet<String>,
     active: String,
+    failed: Option<String>,
     started: Option<Instant>,
     pending: usize,
     files: Vec<(usize, files::Input)>,
     bytes: i64,
 }
 enum Action {
+    Ignore,
     Answer(Value),
     Run,
     Stop,
@@ -346,6 +348,7 @@ impl Session {
             search: false,
             seen: HashSet::new(),
             active: String::new(),
+            failed: None,
             started: None,
             pending: 0,
             files: Vec::new(),
@@ -391,6 +394,14 @@ impl Session {
                     json!({"type":"thinking","accepted":level.is_ok(),"effort":self.effort}),
                 ));
             }
+            "retry" => {
+                if busy || self.failed.as_deref() != Some(id) {
+                    return Ok(Action::Ignore);
+                }
+                self.active = self.failed.take().unwrap();
+                self.started = Some(Instant::now());
+                return Ok(Action::Run);
+            }
             "question" => {}
             "steer" if self.private => {}
             _ => return Err(Error::Session),
@@ -409,7 +420,12 @@ impl Session {
             && (file.is_null() || upload.is_some())
             && self.seen.len() < 4096
             && if self.private {
-                receipt::admit_private(id, body, name, size, self.pending, self.bytes)
+                let (pending, bytes) = if self.failed.is_some() {
+                    (0, 0)
+                } else {
+                    (self.pending, self.bytes)
+                };
+                receipt::admit_private(id, body, name, size, pending, bytes)
             } else {
                 !busy && !body.trim().is_empty() && body.len() <= 16_000
             };
@@ -419,6 +435,10 @@ impl Session {
             } else {
                 json!({"type":"error","id":id,"error":"Ungültige Nebenfrage."})
             }));
+        }
+        if self.failed.is_some() {
+            // Only a valid new question replaces the failed one on this socket.
+            self.finish(None);
         }
         if let Some(bytes) = upload {
             self.bytes += size;
@@ -490,7 +510,19 @@ impl Session {
         }
         Ok(request)
     }
+    // Keep the pending instruction and its files only in this open socket
+    // until explicit retry, replacement, cancellation or disconnect.
+    fn fail(&mut self, reason: &str) -> Value {
+        self.failed = Some(std::mem::take(&mut self.active));
+        self.started = None;
+        json!({"type":"error","id":self.failed,"error":reason,"retryable":true})
+    }
+
     fn finish(&mut self, reply: Option<&str>) -> Value {
+        if reply.is_some_and(|s| s.len() > if self.private { 1_000_000 } else { 48_000 }) {
+            return self.fail("Keine vollständige Antwort.");
+        }
+        self.failed = None;
         self.files.clear();
         self.bytes = 0;
         let id = std::mem::take(&mut self.active);
@@ -498,8 +530,7 @@ impl Session {
             .started
             .take()
             .map(|start| start.elapsed().as_millis() as u64);
-        let valid = reply.filter(|s| s.len() <= if self.private { 1_000_000 } else { 48_000 });
-        if let Some(answer) = valid {
+        if let Some(answer) = reply {
             self.history
                 .push(json!({"role":"assistant","content":answer}));
             // Keep the side-chat boundary and a bounded tail of prior dialogue.
@@ -518,7 +549,7 @@ impl Session {
             self.history.truncate(self.history.len() - self.pending);
         }
         self.pending = 0;
-        match (self.private, valid) {
+        match (self.private, reply) {
             (true, Some(text)) => json!({"type":"done","text":text,"durationMillis":duration}),
             (false, Some(text)) => {
                 json!({"type":"done","id":id,"text":text,"durationMillis":duration})
@@ -613,7 +644,7 @@ impl Session {
                         continue;
                     }
                     if self.private && shell.is_some()
-                        && matches!(text(&frame,"type"),"question"|"steer")
+                        && matches!(text(&frame,"type"),"question"|"steer"|"retry")
                     {
                         send(socket,json!({"type":"rejected","id":frame["id"],"more":false}).to_string()).await?;
                         continue;
@@ -642,6 +673,7 @@ impl Session {
                     }
                     let prior=self.active.clone();
                     match self.accept(frame)?{
+                        Action::Ignore=>continue,
                         Action::Answer(reply)=>{
                             send(socket,reply.to_string()).await?;
                         }
@@ -666,8 +698,7 @@ impl Session {
                             let mut request = match selected {
                                 Ok(request) => request,
                                 Err(error) => {
-                                    self.finish(None);
-                                    send(socket, json!({"type":"error","error":error.message()}).to_string()).await?;
+                                    send(socket, self.fail(error.message()).to_string()).await?;
                                     continue;
                                 }
                             };
@@ -736,12 +767,10 @@ impl Session {
                     access.validate(app,self.network,&self.model).await?;
                     while let Ok(frame)=frames.try_recv(){send(socket,frame.to_string()).await?;}
                     let end=match result {
-                        Ok(reply) => self.finish(reply.as_deref()),
+                        Ok(Some(reply)) => self.finish(Some(&reply)),
+                        Ok(None) => self.fail("Keine vollständige Antwort."),
                         Err(Error::Session) => return Err(Error::Session),
-                        Err(error) => {
-                            self.finish(None);
-                            json!({"type":"error","error":error.message()})
-                        }
+                        Err(error) => self.fail(error.message()),
                     };
                     send(socket,end.to_string()).await?;
                 }
@@ -762,6 +791,35 @@ async fn terminal_frame(socket: &mut WebSocket, id: &str, frame: Value) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retry_reuses_pending_turn_only_on_the_original_socket() {
+        for private in [false, true] {
+            let mut session = Session::new("", "fixture", "", vec![], Network::Vpn, private);
+            let mut frame = json!({"type":"question","id":"a","text":"read"});
+            if private {
+                frame["file"] = json!({"name":"test.txt","data":"YWJj"});
+            }
+            assert!(matches!(session.accept(frame), Ok(Action::Run)));
+            let failed = session.fail("offline");
+            assert_eq!(failed["id"], "a");
+            let retry = json!({"type":"retry","id":"a"});
+            assert!(matches!(session.accept(retry.clone()), Ok(Action::Run)));
+            assert!(matches!(session.accept(retry.clone()), Ok(Action::Ignore)));
+            assert_eq!(session.pending, 1);
+            assert_eq!(session.history.len(), 1);
+            if private {
+                assert_eq!(session.files[0].1.bytes(), b"abc");
+            }
+            session.fail("offline");
+            let next = json!({"type":"question","id":"b","text":"new"});
+            assert!(matches!(session.accept(next), Ok(Action::Run)));
+            assert!(session.files.is_empty());
+            assert_eq!(session.history.len(), 1);
+            session.finish(Some("ok"));
+            assert!(matches!(session.accept(retry), Ok(Action::Ignore)));
+        }
+    }
+
     #[test]
     fn private_effort_respects_discovered_levels() {
         let mut chat = Session::new("low high", "custom", "high", vec![], Network::Vpn, true);

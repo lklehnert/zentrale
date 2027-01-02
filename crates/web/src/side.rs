@@ -17,6 +17,7 @@ pub struct History {
     pub ready: bool,
     pub closed: bool,
     pub busy: bool,
+    pub can_retry: bool,
     pub error: String,
     pub reasoning_preview: String,
     pub retry: Option<zentrale_engine::receipt::ModelRetry>,
@@ -46,8 +47,26 @@ impl History {
             ..Default::default()
         });
         self.error.clear();
+        self.can_retry = false;
         self.busy = true;
         true
+    }
+
+    pub fn retry_last(&mut self, send: impl FnOnce(&str) -> bool) {
+        let Some(q) = self
+            .entries
+            .last()
+            .filter(|_| self.can_retry && !self.busy && !self.closed)
+        else {
+            return;
+        };
+        if !send(&json!({"type":"retry","id":q.id}).to_string()) {
+            self.close();
+            return;
+        }
+        self.error.clear();
+        self.can_retry = false;
+        self.busy = true;
     }
 
     pub fn receive(&mut self, frame: Value) {
@@ -92,6 +111,7 @@ impl History {
         }
         self.reasoning_preview.clear();
         if kind == "error" {
+            self.can_retry = frame["retryable"] == true;
             self.busy = false;
             q.answer.clear();
             q.formatted.take();
@@ -125,6 +145,7 @@ impl History {
     }
 
     pub fn close(&mut self) {
+        self.can_retry = false;
         self.retry = None;
         self.reasoning_preview.clear();
         if self.busy
@@ -150,6 +171,28 @@ mod tests {
         assert!(h.closed);
         assert!(!h.ask("never", |_| panic!()));
     }
+    #[test]
+    fn retry_reuses_the_failed_question_once() {
+        let mut h = History::default();
+        h.receive(json!({"type":"ready","readOnly":true}));
+        assert!(h.ask("test", |_| true));
+        let id = h.entries[0].id.clone();
+        h.receive(json!({"type":"error","id":id,"retryable":true,"error":"denied"}));
+        assert!(h.can_retry);
+        h.retry_last(|frame| {
+            assert_eq!(
+                serde_json::from_str::<Value>(frame).unwrap(),
+                json!({"type":"retry","id":id})
+            );
+            true
+        });
+        h.retry_last(|_| panic!());
+        assert!(h.busy && !h.can_retry && h.error.is_empty());
+        h.receive(json!({"type":"done","id":id,"text":"ok"}));
+        assert_eq!(h.entries.len(), 1);
+        assert_eq!(h.entries[0].answer, "ok");
+    }
+
     #[test]
     fn only_a_matching_final_answer_survives() {
         let mut h = History::default();

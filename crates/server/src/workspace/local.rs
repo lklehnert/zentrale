@@ -96,9 +96,6 @@ impl Local {
         } else {
             command.arg("-");
         }
-        if let Some(arg) = super::python::worker_arg(&app.store()?.db)? {
-            command.arg(arg);
-        }
         if let Some(route) = &route {
             command.arg(&route.socket).arg(&route.argument);
         }
@@ -137,7 +134,9 @@ impl Local {
 
 fn guest_cache() -> Option<PathBuf> {
     let path = cache()?;
-    if std::env::consts::ARCH != "x86_64" || !std::path::Path::new(SCRIPT).is_file() {
+    if !matches!(std::env::consts::ARCH, "x86_64" | "aarch64")
+        || !std::path::Path::new(SCRIPT).is_file()
+    {
         return None;
     }
     std::fs::OpenOptions::new()

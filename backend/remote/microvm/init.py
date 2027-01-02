@@ -622,53 +622,6 @@ def prepare_standard_binaries(root, tools):
         python.symlink_to("/usr/bin/python3")
 
 
-def prepare_csvkit(root, requirements):
-    """Keep the hash-locked Python tools in their own guest environment."""
-    if not requirements:
-        return
-    lock = "\n".join(requirements) + "\n"
-    version = hashlib.sha256(lock.encode()).hexdigest()[:16]
-    guest_path = "/opt/zentrale/csvkit-" + version
-    directory = root / guest_path.lstrip("/")
-    receipt = directory / "installed.txt"
-    commands = (
-        "csvclean", "csvcut", "csvformat", "csvgrep", "csvjoin", "csvjson",
-        "csvlook", "csvpy", "csvsort", "csvsql", "csvstack", "csvstat",
-        "in2csv", "sql2csv",
-    )
-    scripts = [directory / "bin" / name for name in commands]
-    if not receipt.is_file() or not all(script.is_file() for script in scripts):
-        if directory.exists():
-            shutil.rmtree(directory)
-        directory.mkdir(parents=True)
-        (directory / "requirements.txt").write_text(lock, encoding="utf-8")
-        python = ["/usr/bin/python3", "-I", "-m"]
-        for command in (
-            ["venv", "--without-pip", guest_path],
-            [
-                "pip", "--python", guest_path, "--disable-pip-version-check", "install",
-                "--no-cache-dir", "--require-hashes", "--only-binary=:all:",
-                "--index-url", "https://pypi.org/simple", "-r", guest_path + "/requirements.txt",
-            ],
-        ):
-            subprocess.run(
-                python + command, check=True, timeout=180,
-                preexec_fn=enter_guest(root), env=GUEST_ENV,
-            )
-        if not all(script.is_file() for script in scripts):
-            raise RuntimeError("csvkit installation is missing command scripts")
-        receipt.touch()
-    destination = root / "usr/local/bin"
-    for name in commands:
-        link, target = destination / name, guest_path + "/bin/" + name
-        if link.is_symlink() and os.readlink(link) == target:
-            continue
-        temporary = destination / ("." + name + ".new")
-        temporary.unlink(missing_ok=True)
-        temporary.symlink_to(target)
-        os.replace(temporary, link)
-
-
 def prepare_podman_launcher(root):
     directory = root / "opt/zentrale/bin"
     if directory.resolve() != directory:
@@ -1013,14 +966,6 @@ def serve_jobs(request):
         not request.get("chatImage") or request.get("network", False),
         request.get("gateway"),
     )
-    if request.get("buildImage"):
-        destination = Path(FEDORA, "opt/worker")
-        destination.mkdir(parents=True, exist_ok=True)
-        mount("/run/zentrale-worker", str(destination), flags=BIND)
-        run_package_manager(["/bin/sh", "-ec", request["buildImage"]], Path(FEDORA))
-        os.sync()
-        (Path(CONTROL) / "provisioned").touch()
-        return
     if request.get("chatImage"):
         prepare_container_cgroups(request["uid"], request["gid"])
         if request.get("network"):
@@ -1032,7 +977,6 @@ def serve_jobs(request):
         report_startup_phase("vm_preparing_tools")
         prepare_user_shell(Path(FEDORA))
         prepare_standard_binaries(Path(FEDORA), request.get("standardTools", {}))
-        prepare_csvkit(Path(FEDORA), request.get("csvkitRequirements", []))
         if request.get("prepareTools"):
             os.sync()
             (Path(CONTROL) / "provisioned").touch()

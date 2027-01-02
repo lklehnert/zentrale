@@ -19,10 +19,12 @@ import re
 import resource
 import runpy
 import secrets
+import select
 import shlex
 import shutil
 import signal
 import stat
+import struct
 import subprocess
 import sys
 import socket
@@ -44,7 +46,6 @@ from memory import DEFAULT_RAM, HOTPLUG_BLOCK, HOTPLUG_DEVICE, MIB, MemoryContro
 
 
 CPU_LIMIT_MESSAGE = "The MicroVM reached its CPU time limit."
-CHAT_IMAGE_LIFETIME = 14 * 24 * 60 * 60
 STARTUP_TIMEOUT = 1080
 KERNEL_BOOT_TIMEOUT = 75
 RETRY_BOOT_CPUS = 2
@@ -189,8 +190,12 @@ def resolve_gpu_configuration(configuration):
 def prerequisites(configuration=None):
     configuration = configuration or {}
     addresses = gpu_devices(configuration)
-    if platform.system() != "Linux" or platform.machine() != "x86_64":
-        raise UnavailableError("managed MicroVMs currently require Linux x86_64")
+    arm = configuration.get("chatArchitecture") == "aarch64"
+    if platform.system() != "Linux" or platform.machine() != ("aarch64" if arm else "x86_64"):
+        raise UnavailableError("unsupported Linux MicroVM host architecture")
+    if arm and (configuration.get("gpu") or addresses or configuration.get("gpuBackend")):
+        raise UnavailableError("GPU MicroVMs require Linux x86_64")
+    qemu = "qemu-system-aarch64" if arm else "qemu-system-x86_64"
     if sys.version_info < (3, 10):
         raise UnavailableError("managed MicroVMs require Python 3.10 or newer")
 
@@ -205,7 +210,7 @@ def prerequisites(configuration=None):
         raise UnavailableError("KVM cannot be opened: " + str(error)) from error
 
     for name in (
-        "qemu-system-x86_64",
+        qemu,
         "qemu-img",
         "mkfs.ext4",
         "tar",
@@ -222,14 +227,17 @@ def prerequisites(configuration=None):
         raise UnavailableError("detecting the MicroVM kernel version requires file or strings")
 
     machines = subprocess.run(
-        [shutil.which("qemu-system-x86_64", path=SYSTEM_PATH), "-machine", "help"],
+        [shutil.which(qemu, path=SYSTEM_PATH), "-machine", "help"],
         check=True,
         capture_output=True,
         text=True,
         timeout=10,
     )
-    if not any(line.startswith("microvm ") for line in machines.stdout.splitlines()):
-        raise UnavailableError("installed QEMU does not provide the microvm machine")
+    machine = "virt" if arm else "microvm"
+    if not any(line.startswith(machine + " ") for line in machines.stdout.splitlines()):
+        raise UnavailableError("installed QEMU does not provide the " + machine + " machine")
+    if arm and shutil.which("strings", path=SYSTEM_PATH) is None:
+        raise UnavailableError("detecting the ARM64 kernel version requires strings")
 
     if addresses:
         features = subprocess.run(
@@ -244,6 +252,8 @@ def prerequisites(configuration=None):
                 "installed QEMU does not provide vfio-pci GPU passthrough"
             )
         vfio_helpers(configuration)["inspect_devices"](addresses, probe_groups=False)
+    if configuration.get("chatArchitecture"):
+        return None  # The worker ships a matching kernel.
     return (
         compatible_host_kernel(pci=True)
         if addresses or configuration.get("gpuBackend")
@@ -507,7 +517,7 @@ def resolve_alpine_release(cache, release, refresh=False):
         checksum = entry.get("C", "")
         if (
             not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.+~-]*-r[0-9]+", version)
-            or entry.get("A") != "x86_64"
+            or entry.get("A") != settings.get("arch", "x86_64")
             or not re.fullmatch(r"Q1[A-Za-z0-9+/]{27}=", checksum)
             or not entry.get("S", "").isdigit()
             or not 0 < int(entry["S"]) <= 64 * 1024 * 1024
@@ -580,6 +590,21 @@ def download(artifact, limit=None):
     return data
 
 
+def unpack_arm_kernel(kernel):
+    # Alpine ships a compressed EFI zboot executable. QEMU virt expects a
+    # raw arm64 Image when booting directly without a firmware loader.
+    data = kernel.read_bytes()
+    if data[4:8] == b"zimg":
+        offset, size = struct.unpack_from("<II", data, 8)
+        if data[24:28] != b"gzip" or offset + size > len(data):
+            raise RuntimeError("unsupported ARM64 zboot image")
+        with gzip.GzipFile(fileobj=io.BytesIO(data[offset:offset + size])) as stream:
+            data = stream.read(64 * 1024 * 1024 + 1)
+    if len(data) > 64 * 1024 * 1024 or data[56:60] != b"ARM\x64":
+        raise RuntimeError("invalid ARM64 kernel image")
+    kernel.write_bytes(data)
+
+
 def install_kernel(cache, artifact):
     """Install a guest-only kernel, never host packages or host modules."""
     version = artifact["version"]
@@ -644,6 +669,8 @@ def install_kernel(cache, artifact):
         # Validate the staged kernel before publishing it to the shared cache.
         if not (staging / "boot" / kernel.name).is_file():
             raise RuntimeError("guest kernel image is missing from the archive")
+        if artifact.get("apk", {}).get("arch") == "aarch64":
+            unpack_arm_kernel(staging / "boot" / kernel.name)
         if (
             decompressed
             or not (staging / "lib/modules" / version / "modules.dep").is_file()
@@ -784,6 +811,8 @@ def supports_hotplug_memory(qemu, kernel):
 def qemu_binary(request):
     if request.get("gpuBackend") == "nvidia" and not request.get("provision"):
         return str(Path(request["gpuRuntime"]) / "qemu/bin/qemu-system-x86_64")
+    if request.get("chatArchitecture") == "aarch64":
+        return shutil.which("qemu-system-aarch64", path=SYSTEM_PATH)
     return shutil.which("qemu-system-x86_64", path=SYSTEM_PATH)
 
 
@@ -816,7 +845,9 @@ def virtme_arguments(runtime, kernel, invocation, request):
     arguments = [
         "virtme-run",
         "--arch",
-        "x86_64" if hotplug else "microvm",
+        "aarch64" if request.get("chatArchitecture") == "aarch64" else (
+            "x86_64" if hotplug else "microvm"
+        ),
         "--qemu-bin",
         qemu,
         "--kimg",
@@ -855,8 +886,6 @@ def virtme_arguments(runtime, kernel, invocation, request):
                 "/run/zentrale-nvidia=" + str(Path(request["gpuRuntime"]) / "guest"),
             ]
         )
-    if request.get("buildImage"):
-        arguments.extend(["--rodir", "/run/zentrale-worker=" + request["workerDirectory"]])
     if not request.get("gateway"):
         if request.get("chatImage"):
             direct_network = request.get("network")
@@ -952,7 +981,7 @@ def execute_vm(runtime, kernel, invocation):
     request = json.loads((invocation / "request.json").read_text(encoding="utf-8"))
     sys.path.insert(0, str(runtime))
     os.environ["PATH"] = SYSTEM_PATH
-    home_root = invocation if os.environ.get("ZENTRALE_PRIVATE_BASE_CACHE") else runtime.parent
+    home_root = invocation if request.get("chatArchitecture") or os.environ.get("ZENTRALE_PRIVATE_BASE_CACHE") else runtime.parent
     os.environ["HOME"] = str(private_directory(home_root / "tool-home"))
     os.environ.pop("PYTHONPATH", None)
     # A host login shell must not disable the forwarding helper's safeguards.
@@ -1048,6 +1077,8 @@ def install_fedora(cache, artifact):
 
 def prepare_control(directory, configuration, runtime, request):
     private_directory(directory)
+    if architecture := configuration.get("chatArchitecture"):
+        request["chatArchitecture"] = architecture
     if (limit := pool_cpu_limit(configuration)) is not None:
         request["cpuLimitSeconds"] = limit
     atomic_json(directory / "request.json", request)
@@ -1060,8 +1091,8 @@ def prepare_control(directory, configuration, runtime, request):
     entry = directory / "virtme-init"
     entry.write_text(configuration["init"], encoding="utf-8")
     entry.chmod(0o700)
-    if os.environ.get("ZENTRALE_PRIVATE_BASE_CACHE"):
-        # The clean installer cache and the private control tmpfs are separate mounts.
+    if os.environ.get("ZENTRALE_PRIVATE_BASE_CACHE") or configuration.get("chatArchitecture"):
+        # The bundled runtime, installer cache and control tmpfs can be on separate mounts.
         shutil.copy2(runtime / "busybox", directory / "busybox")
     else:
         os.link(runtime / "busybox", directory / "busybox")
@@ -1125,8 +1156,8 @@ def fedora_base_path(cache, artifact, prepare_tools=False):
 
 def chat_image_path(cache, artifact, config):
     digest = hashlib.sha256(artifact["sha256"].encode())
-    digest.update(config["buildImage"].encode())
-    with (Path(config["workerDirectory"]) / "zentrale").open("rb") as binary:
+    digest.update(config["imageRecipe"].encode())
+    with (cache / "zentrale").open("rb") as binary:
         content = hashlib.sha256()
         for chunk in iter(lambda: binary.read(1024 * 1024), b""):
             content.update(chunk)
@@ -1134,20 +1165,35 @@ def chat_image_path(cache, artifact, config):
     return cache / ("agent-" + digest.hexdigest() + ".squashfs")
 
 
+def bundled_guest(configuration):
+    """The shipped kernel, virtme and disk form one immutable release."""
+    root = Path(configuration["workerDirectory"]) / "images"
+    directory = root / configuration["chatArchitecture"]
+    if not (directory / "release.json").is_file():
+        raise RuntimeError("missing MicroVM bundle, reinstall the worker from the Zentrale container")
+    release = json.loads((directory / "release.json").read_text())
+    version = release["kernel"]["version"]
+    runtime = directory / "runtime"
+    kernel = directory / "kernel/boot" / ("vmlinuz-" + version)
+    images = list(directory.glob("agent-*.squashfs"))
+    if (release["kernel"]["apk"]["arch"] != configuration["chatArchitecture"]
+            or not kernel.is_file() or not (runtime / "busybox").is_file()
+            or not (directory / "zentrale").is_file()
+            or len(images) != 1 or not images[0].is_file() or images[0].is_symlink()):
+        raise RuntimeError("incomplete or incompatible MicroVM bundle")
+    image = images[0]
+    if image != chat_image_path(directory, configuration["release"]["fedora"], configuration):
+        raise RuntimeError("bundled MicroVM does not match the installed worker")
+    return runtime, image, kernel, release
+
+
 def provision_base(cache, configuration, runtime, kernel, prepare_tools=False):
     artifact = configuration["release"]["fedora"]
-    image = configuration.get("buildImage")
-    base = chat_image_path(cache, artifact, configuration) if image else fedora_base_path(cache, artifact, prepare_tools)
-    # setup.lock serializes lookup, build and atomic replacement. A running
-    # QEMU holds the previous inode open, so a refresh cannot change its disk.
+    base = fedora_base_path(cache, artifact, prepare_tools)
     if base.is_file() and not base.is_symlink():
-        if not image or 0 <= time.time() - base.stat().st_mtime < CHAT_IMAGE_LIFETIME:
-            return base
+        return base
     archive = install_fedora(cache, artifact)
-
     prefix = "fedora-tools-build-" if prepare_tools else "fedora-build-"
-    if image:
-        prefix = "agent-build-"
     if prepare_tools:
         # The caller holds the build lock. Reclaim partial disks if the
         # server lost power or was stopped while warming the template.
@@ -1170,25 +1216,13 @@ def provision_base(cache, configuration, runtime, kernel, prepare_tools=False):
                 uid=os.getuid(),
                 gid=os.getgid(),
                 standardTools=configuration["release"].get("tools", {}),
-                csvkitRequirements=configuration["release"].get("csvkitRequirements", []),
             )
-        if image:
-            request.update(buildImage=image, workerDirectory=configuration["workerDirectory"])
         prepare_control(control, configuration, runtime, request)
-        # The guest resolves symlinks in its own filesystem. Put the archive
-        # inside the 9p export without copying it on the host's tmpfs.
-        os.link(archive, control / "rootfs.tar.gz")
         disk = control / "root.qcow2"
+        # Put the archive inside the 9p export without copying it to tmpfs.
+        os.link(archive, control / "rootfs.tar.gz")
         subprocess.run(
-            [
-                shutil.which("qemu-img", path=SYSTEM_PATH),
-                "create",
-                "-q",
-                "-f",
-                "raw",
-                str(disk),
-                "8G",
-            ],
+            [shutil.which("qemu-img", path=SYSTEM_PATH), "create", "-q", "-f", "raw", str(disk), "8G"],
             check=True,
         )
 
@@ -1225,12 +1259,6 @@ def provision_base(cache, configuration, runtime, kernel, prepare_tools=False):
                                 "Fedora initialization failed",
                                 os.waitstatus_to_exitcode(status),
                             )
-                        if image:
-                            disk = scratch / "agent.squashfs"
-                            if disk.is_symlink() or not disk.is_file():
-                                raise RuntimeError("Missing chat image")
-                            disk.chmod(0o400)
-                            os.utime(disk, None)
                         os.replace(disk, base)
                         (cache / "fedora-bootstrap-failure.json").unlink(
                             missing_ok=True
@@ -1261,6 +1289,16 @@ def bootstrap_failure(cache, control, message, exit_code=None):
 
 
 def ensure_ready(cache, configuration, kernel, base_required=True):
+    if configuration.get("chatArchitecture"):
+        runtime, image, kernel, configuration["release"] = bundled_guest(configuration)
+        if configuration.get("gpuBackend") == "nvidia":
+            with (cache / "setup.lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                kernel, configuration["gpuRuntime"] = nvidia_helpers(configuration)["prepare"](
+                    cache, configuration["release"], kernel, configuration["gpuInventory"],
+                    download, install_kernel,
+                )
+        return runtime, image if base_required else None, kernel
     with (cache / "setup.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         source_release, host_kernel = configuration["release"], kernel
@@ -1298,9 +1336,7 @@ def ensure_ready(cache, configuration, kernel, base_required=True):
                 # Refresh the complete snapshot so kernel and headers stay paired.
         base = None
         if base_required:
-            if configuration.get("buildImage"):
-                base = provision_base(cache, configuration, runtime, kernel, prepare_tools=True)
-            elif os.environ.get("ZENTRALE_LOCAL_VM_ROOT"):
+            if os.environ.get("ZENTRALE_LOCAL_VM_ROOT"):
                 prepared = fedora_base_path(cache, configuration["release"]["fedora"], True)
                 if prepared.is_file():
                     base = prepared
@@ -1636,7 +1672,8 @@ def compatible_session(control, configuration):
             previous.get("controlProtocol", 1) == CONTROL_PROTOCOL
             and (previous.get("gpuDevices") or []) == devices
             and bool(previous.get("gpu")) == bool(configuration.get("gpu"))
-            and bool(previous.get("chatImage")) == bool(configuration.get("buildImage"))
+            and previous.get("chatArchitecture") == configuration.get("chatArchitecture")
+            and bool(previous.get("chatImage")) == bool(configuration.get("chatArchitecture"))
             and previous.get("gpuBackend") == configuration.get("gpuBackend")
             and previous.get("gpuInventory") == configuration.get("gpuInventory")
         )
@@ -1802,7 +1839,7 @@ def ensure_session(scope, configuration, kernel, execution):
     base_cache = os.environ.get("ZENTRALE_PRIVATE_BASE_CACHE")
     installer = private_directory(Path(base_cache)) if base_cache else runtime_cache
     runtime, base, kernel = ensure_ready(installer, configuration, kernel)
-    disk = base if configuration.get("buildImage") else prepare_scope_disk(scope, base)
+    disk = base if configuration.get("chatArchitecture") else prepare_scope_disk(scope, base)
     boot_profile = hashlib.sha256(
         json.dumps([configuration["runnerHash"], str(kernel), vcpus]).encode()
     ).hexdigest()
@@ -1842,7 +1879,8 @@ def boot_session(scope, configuration, runtime, kernel, disk, execution, identit
         qemu = qemu_binary(configuration)
         if capacity // MIB > DEFAULT_RAM // MIB and supports_free_page_reporting(qemu):
             mode = "balloon"
-            if (configuration.get("gpuBackend") != "nvidia"
+            if (configuration.get("chatArchitecture") != "aarch64"
+                    and configuration.get("gpuBackend") != "nvidia"
                     and capacity >= DEFAULT_RAM + HOTPLUG_BLOCK
                     and supports_hotplug_memory(qemu, kernel)):
                 mode = "hotplug"
@@ -1877,12 +1915,11 @@ def launch_session(scope, configuration, runtime, kernel, disk, execution, ident
         execution,
         uid=os.getuid(),
         gid=os.getgid(),
-        chatImage=bool(configuration.get("buildImage")),
-        network=not configuration.get("buildImage") or configuration.get("chatNetwork", False),
+        chatImage=bool(configuration.get("chatArchitecture")),
+        network=not configuration.get("chatArchitecture") or configuration.get("chatNetwork", False),
         controlProtocol=CONTROL_PROTOCOL,
         vcpus=vcpus,
         standardTools=configuration.get("release", {}).get("tools", {}),
-        csvkitRequirements=configuration.get("release", {}).get("csvkitRequirements", []),
         gpuDevices=addresses,
         gpu=bool(configuration.get("gpu")),
     )
@@ -2127,6 +2164,21 @@ def run_terminal_invocation(invocation, streams):
     raise TimeoutError("MicroVM terminal stream did not connect")
 
 
+def copy_protocol_input(stream, descriptor=0):
+    # A pipe read can return just a few KiB of a large attachment. Coalesce
+    # adjacent reads, but never wait for a full block on a request/ack stream.
+    limit = stream.CHUNK_BYTES
+    while part := os.read(descriptor, limit):
+        block = bytearray(part)
+        while len(block) < limit and select.select([descriptor], [], [], 0.0008)[0]:
+            part = os.read(descriptor, limit - len(block))
+            if not part:
+                stream.write(block)
+                return
+            block.extend(part)
+        stream.write(block)
+
+
 def run_invocation(invocation):
     control = invocation.parent.parent
     try:
@@ -2156,8 +2208,7 @@ def run_invocation(invocation):
         if request.get("protocolIO"):
             stream = MailboxStream(invocation, "stdin", cancelled)
             try:
-                while block := os.read(0, 65536):
-                    stream.write(block)
+                copy_protocol_input(stream)
             except OSError:
                 try:
                     (invocation / "cancel").touch()

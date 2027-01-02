@@ -435,6 +435,26 @@ impl Workspace {
         }
     }
 
+    pub(super) fn retry_private(&mut self) {
+        let Some(p) = self.private.as_mut() else {
+            return;
+        };
+        let Some((id, _)) = &p.session.failed else {
+            return;
+        };
+        if p.locked() || p.session.busy {
+            return;
+        }
+        if let Err(message) = p.send(json!({"type":"retry","id":id})) {
+            self.error = Some(message.into());
+            return;
+        }
+        p.session.failed = None;
+        p.session.busy = true;
+        self.error = None;
+        self.scroll.scroll_to_bottom();
+    }
+
     pub(super) fn stop_private(&mut self) {
         if let Some(p) = &mut self.private {
             p.stop();

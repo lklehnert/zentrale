@@ -6,11 +6,20 @@ import errno
 import hashlib
 import os
 from pathlib import Path
+import platform
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
+
+
+def file_digest(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.digest()
 
 
 def install(source, root, selection):
@@ -34,15 +43,27 @@ def install(source, root, selection):
         stage = Path(temporary) / "worker"
         (stage / "microvm").mkdir(parents=True)
         version = hashlib.sha256()
+        # A server image also contains the worker executable for the other
+        # CPU. Only install the architecture this SSH account can actually run.
+        arch = platform.machine()
+        images = source / "images"
+        directory = stage / "images" / arch
+        shutil.copytree(images / arch, directory, symlinks=True)
+        for path in sorted(directory.rglob("*")):
+            if path.is_symlink() or path.is_file():
+                version.update(str(path.relative_to(stage)).encode() + b"\0")
+                if path.is_symlink():
+                    version.update(os.readlink(path).encode() + b"\0")
+                else:
+                    version.update(file_digest(path))
         for name in names:
             target = stage / name
-            shutil.copyfile(source / name, target)
+            if name == "zentrale":
+                os.link(directory / name, target)
+            else:
+                shutil.copyfile(source / name, target)
             target.chmod(0o500 if name == "zentrale" else 0o400)
-            with target.open("rb") as stream:
-                digest = hashlib.sha256()
-                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                    digest.update(chunk)
-                version.update(digest.digest())
+            version.update(file_digest(target))
         release = root / ("worker-" + version.hexdigest())
         try:
             stage.rename(release)
@@ -68,7 +89,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bundle", type=Path)
     parser.add_argument("--prepare", metavar="DEVICE",
-                        help="also build the image now (cpu, gpu or a comma-separated PCI list)")
+                        help="also prepare the VM now (cpu, gpu or a comma-separated PCI list)")
     args = parser.parse_args()
     install(args.bundle, Path("/var/tmp") / f"zentrale-worker-{os.getuid()}", args.prepare)
 

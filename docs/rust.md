@@ -327,9 +327,15 @@ at most twice, after 4 and 8 seconds. These pauses are separate from request
 runtime. The chat shows the reason, attempt number and remaining wait.
 Temporary failures include interrupted streams, unavailable verification
 services, HTTP 408, 425, 429 and server errors. Other HTTP client errors
-such as 413 stop immediately. A regular chat retains the blocked input for
-manual recovery. The retry schedule for message delivery is independent.
-Retrying a model step preserves the receipts of completed tools.
+such as 413 stop immediately. The retry schedule for message delivery is
+independent.
+
+After a failure, **Erneut versuchen** resumes the blocked instruction in
+a writable regular chat. It reuses the saved input, attachments and receipts
+of completed tools. The displayed duration starts at the manual retry.
+For private chats and side questions, the failed request and any attached
+files stay in memory on the current socket until retry, replacement,
+cancellation or disconnect. A retry in these chats runs the question again.
 
 A shell command has 120 seconds in the guest. The host allows another
 30 seconds for termination and delivery of the result. A confirmed timeout
@@ -488,58 +494,89 @@ The remote administrator can see the guest's commands, workspace and
 staged files. Goose, provider connections and the conversation database
 stay on the server.
 
-Install the x86-64 worker from the same release. The service binary in the
-image requires compatible glibc. For example, extract the worker from an
-amd64 development container:
+Docker selects a native Zentrale container for x86-64 or ARM64 from the
+same GHCR tag. Each variant contains both CPU guests, kernels, runtimes
+and Rust workers in `/opt/zentrale/worker/images`. The process launching
+the VM selects the guest matching its own host. For SSH this is the remote
+machine, which can have a different architecture from the Zentrale server.
+An x86-64 worker uses the x86-64 guest and an ARM64 worker uses the ARM64
+guest. Both use KVM.
+
+To build locally, Docker BuildKit must be able to run both Linux
+architectures for the Fedora build stages. The GitHub workflows build
+each server on a native runner and register QEMU for the other guest.
+Extract the worker directory from the running container.
 
 ```sh
 mkdir -p worker
 container=$(docker compose ps -q zentrale)
 docker cp "$container:/opt/zentrale/worker/." worker/
-docker cp "$container:/usr/local/bin/zentrale" worker/zentrale
 docker cp "$container:/usr/local/share/zentrale/install-worker" ./install-worker
 ```
 
-A host administrator can install the bundle under `/opt/zentrale/worker/`.
-On shared machines, copy the extracted bundle and `scripts/install-worker`
-to the host and run the installer as the SSH account:
+Copy the directory and installer to the remote host. On shared machines,
+run the installer as the SSH account. It selects the host architecture and
+atomically activates the bundle in a private directory on local disk.
 
 ```sh
-./install-worker worker --prepare gpu
+./install-worker worker --prepare cpu
 ```
 
-Omit `--prepare` to build on first use. The installer uses a private
-directory on the host's local disk and activates the new bundle atomically.
-A centrally installed worker takes precedence.
+The optional `--prepare` checks the host and image before activation.
+A centrally installed worker in `/opt/zentrale/worker` takes precedence.
+For a central installation, copy the full directory including both guest
+architectures. The binary requires compatible glibc.
 
 Under **VM-Einstellungen**, use **GPU in der MicroVM verwenden** for NVIDIA
 detection. Hosts prepared for VFIO can instead specify their PCI devices.
-NVIDIA forwarding uses the host driver and is intended for trusted workloads.
+GPU support requires x86-64. NVIDIA forwarding uses the host driver and
+may fetch additional driver support files. Use it for trusted workloads.
 
-The first use builds a compressed, read-only Fedora image. It includes
-the Rust worker, curl, ripgrep, find, Git and Python. The shared virtual
-environment at `/opt/zentrale/venv` uses Fedora's Python and Astral's uv.
-Shell commands and terminals use it automatically. Set the global PyPI
-package names under **Administration > Python-Pakete für MicroVMs**.
-The default is `openpyxl`. Packages are installed from PyPI with
-their dependencies while building the image. An empty list still creates
-the environment. Agents and terminals can use `uv pip install PACKAGE`
-or `dnf install PACKAGE` to install additional packages in the running
-VM. These changes live in the guest's RAM overlay and use its network route.
-To prepare a
-worker ahead of time, run this command as the SSH account on that host.
-Use `gpu` for NVIDIA detection or a comma-separated PCI list for VFIO.
+The default CPU guest starts offline from the bundled Fedora SquashFS
+compressed with Zstandard level 15. The container build enforces a 100 MiB
+limit per root filesystem. Update the container and reinstall remote
+workers to refresh the base. Missing or mismatched chat images fail setup.
+
+The shell and terminal have the following tools available on first boot.
+
+| Task | Commands |
+| --- | --- |
+| Identify and search files | `file`, `fd`, `find`, `tree`, `rg` |
+| Inspect PDFs and extract text, pages or images | `pdfinfo`, `pdftotext -layout`, `pdftoppm`, `pdfimages`, `qpdf` |
+| Work with structured data | `jq`, `sqlite3`, `xmllint`, Python with `csv` |
+| Read or create archives | `zip`, `unzip`, `tar`, `gzip`, `xz`, `bzip2`, `zstd` |
+| Develop and inspect processes | `git`, `diff`, `patch`, `curl`, `which`, `ps` |
+
+Python, `uv` and `uvx` are available without an activated environment or a
+preinstalled set of Python packages. For a one-off task, run a script with
+its dependencies in a temporary environment.
+
+```sh
+uv run --no-project --with openpyxl python report.py
+```
+
+For repeated use, create a project environment once and run its interpreter
+directly. This also works across separate `run_shell` calls.
+
+```sh
+uv venv .venv
+uv pip install --python .venv/bin/python openpyxl
+.venv/bin/python report.py
+```
+
+In a regular chat, a project environment stays in the workspace on that
+machine. Use `/tmp` for environments that should expire with the VM. The
+uv cache and packages installed with `dnf install PACKAGE` live in the
+guest's RAM overlay for the current lease. Package downloads use the
+guest's network route. The previous administrator package list is ignored.
+
+To check the default image on a centrally installed worker, run the following
+as the SSH account. Use `gpu` for NVIDIA detection or a comma-separated PCI
+list for VFIO.
 
 ```sh
 /usr/bin/python3 -BsE /opt/zentrale/worker/microvm/chat.py setup cpu
 ```
-
-Run it on each desired pool member to warm the pool. The cache defaults
-to `/var/tmp/zentrale-worker-<uid>/runtime` on each machine. The Fedora
-base, build recipe, Python package list and worker binary identify the cached image.
-After 14 days the next startup rebuilds it with current Fedora packages
-before starting a new guest. The live image test checks the 100 MiB
-target separately from worker startup.
 
 Each SSH worker lease gets a fresh guest and a private writable layer in RAM.
 Regular chats reuse their working directory on that machine. It is the only

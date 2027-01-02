@@ -318,25 +318,3 @@ pub(super) fn short_chat_settings() {
         .save()
     })
 }
-
-fn vm_python() {
-    load("vmPythonSettings", json!({}), |data| {
-        let names = rows(&data["vmPythonSettings"], "packages")
-            .iter()
-            .filter_map(Value::as_str)
-            .collect::<Vec<_>>()
-            .join(", ");
-        Form::new(
-            tr("Python-Pakete für MicroVMs"),
-            tr("Speichern"),
-            "saveVmPythonSettings",
-            json!({}),
-        )
-        .settings_page()
-        .field("packages", tr("PyPI-Paketnamen"), "list", &names)
-        .note(tr(
-            "Paketnamen mit Kommas trennen. Neue MicroVMs übernehmen die Liste.",
-        ))
-        .save()
-    })
-}

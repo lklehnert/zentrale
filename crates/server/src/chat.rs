@@ -314,10 +314,6 @@ pub fn read(db: &Connection, user: &Value, request: &Request) -> Result<Option<V
             )?;
             json!({query:{"retentionDays":days}})
         }
-        "vmPythonSettings" => {
-            admin(user)?;
-            json!({query:{"packages":workspace::python::packages(db)?}})
-        }
         _ => return Ok(None),
     };
     Ok(Some(data))
@@ -429,10 +425,6 @@ pub fn write(
             )?;
             json!({"retentionDays":days})
         }
-        "saveVmPythonSettings" => {
-            admin(user)?;
-            json!({"packages":workspace::python::save(db, &args["packages"])?})
-        }
         "createConversation" => json!({"id":lifecycle::create(db, user, &args, runner)?}),
         "continueConversation" => {
             let tx = db.unchecked_transaction()?;
@@ -503,8 +495,7 @@ pub fn write(
             if resume {
                 runner.allowed(db, user, &a)?
             }
-            turns::control(db, agent, &query, get("id"))?;
-            if query != "cancelInput" {
+            if turns::control(db, agent, &query, get("id"))? {
                 wake.push((agent.into(), true));
             }
             json!(true)

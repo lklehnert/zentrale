@@ -607,28 +607,6 @@ try {
     name: "Browser Test",
     email: "browser@example.test",
   });
-  expect((await api("vmPythonSettings")).vmPythonSettings.packages).toEqual([
-    "openpyxl",
-  ]);
-  expect(
-    (
-      await api("saveVmPythonSettings", {
-        packages: ["OpenPyXL", "ET_XMLFILE"],
-      })
-    ).saveVmPythonSettings.packages,
-  ).toEqual(["et-xmlfile", "openpyxl"]);
-  expect(
-    (
-      await call("saveVmPythonSettings", { packages: ["--index-url"] })
-    ).status(),
-  ).toBe(400);
-  expect((await api("vmPythonSettings")).vmPythonSettings.packages).toEqual([
-    "et-xmlfile",
-    "openpyxl",
-  ]);
-  await api("saveVmPythonSettings", { packages: [] });
-  expect((await api("vmPythonSettings")).vmPythonSettings.packages).toEqual([]);
-  await api("saveVmPythonSettings", { packages: ["openpyxl"] });
   expect((await api("sidebar")).start).toEqual({
     connected: true,
     providerKind: "openai",
@@ -2848,10 +2826,6 @@ try {
     ).ok(),
   ).toBe(false);
   expect((await call("modelServer")).ok()).toBe(false);
-  expect((await call("vmPythonSettings")).ok()).toBe(false);
-  expect((await call("saveVmPythonSettings", { packages: [] })).ok()).toBe(
-    false,
-  );
   for (const q of ["refreshModels", "testProvider", "saveModelMetadata"]) {
     expect(
       (await call(q, { providerId: "native", modelId: "fixture" })).ok(),

@@ -382,7 +382,7 @@ class GPUDiscoveryTests(unittest.TestCase):
         discover = Mock(return_value=addresses)
         with (
             patch.object(chat, "runner", runner),
-            patch.object(chat, "configuration", return_value={"gpu": True}),
+            patch.object(chat, "configuration", return_value={"gpu": True, "chatArchitecture": "x86_64"}),
             patch.object(chat.os, "nice", return_value=0) as priority,
             patch.object(chat.os, "execl", side_effect=SystemExit(0)),
             patch.object(runner, "vfio_helpers", return_value={"discover_devices": discover}),

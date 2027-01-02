@@ -97,6 +97,10 @@ pub enum Update {
     Error {
         #[serde(default)]
         error: Option<String>,
+        #[serde(default)]
+        id: Option<String>,
+        #[serde(default)]
+        retryable: bool,
     },
 }
 
@@ -128,6 +132,7 @@ pub struct Session {
     pub uploads: bool,
     pub busy: bool,
     pub stopping: bool,
+    pub failed: Option<(String, String)>,
     pub reasoning_preview: String,
     pub files: HashMap<String, String>,
     pub changed: Option<usize>,
@@ -137,6 +142,7 @@ pub struct Session {
 impl Session {
     pub fn sent(&mut self, id: &str, content: String, file: Option<(String, u64)>) {
         self.changed = Some(0);
+        self.failed = None;
         self.busy = true;
         self.chat.messages.insert(
             0,
@@ -386,7 +392,11 @@ impl Session {
                 self.busy = more;
                 self.stopping = false;
             }
-            Update::Error { error } => {
+            Update::Error {
+                error,
+                id,
+                retryable,
+            } => {
                 self.chat.agent_run_state = None;
                 self.chat.messages.retain(|m| !m.streaming);
                 for m in &mut self.chat.messages {
@@ -410,9 +420,13 @@ impl Session {
                 self.turn += 1;
                 self.busy = false;
                 self.stopping = false;
-                return Err(
-                    error.unwrap_or_else(|| "Antwort abgebrochen oder nicht verfügbar.".into())
-                );
+                let reason =
+                    error.unwrap_or_else(|| "Antwort abgebrochen oder nicht verfügbar.".into());
+                if let Some(id) = id.filter(|_| retryable) {
+                    self.failed = Some((id, reason));
+                } else {
+                    return Err(reason);
+                }
             }
         }
         Ok(())
@@ -464,7 +478,14 @@ mod tests {
             s.receive(serde_json::from_value(update).unwrap()).unwrap()
         }
         s.sent("steer", "pending".into(), None);
-        assert!(s.receive(Update::Error { error: None }).is_err());
+        assert!(
+            s.receive(Update::Error {
+                error: None,
+                id: None,
+                retryable: false
+            })
+            .is_err()
+        );
         assert_eq!(s.chat.messages.len(), 3);
         assert_eq!(
             s.chat.messages[0].delivery.as_ref().unwrap().status,
@@ -564,7 +585,14 @@ mod tests {
             json!({"type":"delta","id":"unconfirmed","text":"discard me"}),
         ))
         .unwrap();
-        assert!(s.receive(Update::Error { error: None }).is_err());
+        assert!(
+            s.receive(Update::Error {
+                error: None,
+                id: None,
+                retryable: false
+            })
+            .is_err()
+        );
         assert!(!s.chat.messages.iter().any(|m| m.content == "discard me"));
         assert!(s.chat.messages.iter().any(|m| m.content == "Start"));
     }

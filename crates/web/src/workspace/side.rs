@@ -272,6 +272,18 @@ impl Workspace {
                 history.child(response::thinking(&state.reasoning_preview))
             };
         }
+        if state.can_retry {
+            history = history.child(
+                control("retry-side", cx, |this| {
+                    if let Some(side) = &this.side {
+                        side.state
+                            .borrow_mut()
+                            .retry_last(|data| side.socket.send_with_str(data).is_ok());
+                    }
+                })
+                .label(tr("Erneut versuchen")),
+            );
+        }
         div()
             .id("side")
             .w(px(width))

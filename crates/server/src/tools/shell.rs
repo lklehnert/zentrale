@@ -103,14 +103,10 @@ async fn execute_one(
     cmd.env_clear()
         .env("PATH", "/usr/local/bin:/usr/bin:/bin")
         .env("HOME", "/home/zentrale")
+        // The uv cache and project directory are on separate guest mounts.
+        .env("UV_LINK_MODE", "copy")
         .env("LANG", "C.UTF-8")
         .args(["-c", "exec /bin/sh -c \"$1\" 2>&1", "shell", command]);
-    if std::env::var("VIRTUAL_ENV").as_deref() == Ok("/opt/zentrale/venv") {
-        cmd.env("VIRTUAL_ENV", "/opt/zentrale/venv").env(
-            "PATH",
-            "/opt/zentrale/venv/bin:/usr/local/bin:/usr/bin:/bin",
-        );
-    }
     if let Some(identity) = identity {
         identity.for_shell(&mut cmd);
     }

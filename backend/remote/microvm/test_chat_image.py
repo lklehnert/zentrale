@@ -1,4 +1,5 @@
 """Run on the worker with ZENTRALE_TEST_VM=cpu or gpu to test the actual image."""
+import gzip
 import json
 import os
 from pathlib import Path
@@ -20,8 +21,7 @@ class ChatImageTests(unittest.TestCase):
         self.root = Path(directory.name)
         (self.root / "zentrale").write_bytes(b"worker")
         self.artifact = {"sha256": "a" * 64}
-        self.config = dict(workerDirectory=str(self.root), buildImage="recipe",
-                           release={"fedora": self.artifact})
+        self.config = dict(imageRecipe="recipe")
 
     def path(self):
         return runner.chat_image_path(self.root, self.artifact, self.config)
@@ -31,59 +31,111 @@ class ChatImageTests(unittest.TestCase):
         self.config.update(gpu=True, gpuDevices=["0000:01:00.0"])
         self.assertEqual(self.path(), path)
         for change in (lambda: self.artifact.update(sha256="b" * 64),
-                       lambda: self.config.update(buildImage="v2"),
+                       lambda: self.config.update(imageRecipe="v2"),
                        lambda: (self.root / "zentrale").write_bytes(b"new")):
             change()
             self.assertNotEqual(path, self.path())
             path = self.path()
 
-    def test_python_package_settings_change_the_image_identity(self):
-        repository = Path(chat.__file__).parent
+    def bundled(self, arch):
         assets = self.root / "microvm"
-        assets.mkdir()
-        for name in ("init", "guest", "network", "streams", "terminal", "vfio", "nvidia", "packages"):
-            (assets / (name + ".py")).touch()
-        (assets / "image.sh").write_bytes((repository / "image.sh").read_bytes())
-        (assets / "release.json").write_text("{}")
-        with patch.object(chat, "HERE", assets):
-            default, _ = chat.python_options([])
-            custom, rest = chat.python_options(["--python-packages=XlsxWriter,ET_XMLFILE,xlsxwriter", "gateway"])
-            empty, _ = chat.python_options(["--python-packages="])
-            self.assertEqual(default, ("openpyxl",))
-            self.assertEqual(custom, ("et-xmlfile", "xlsxwriter"))
-            self.assertEqual(rest, ["gateway"])
-            self.config.update(buildImage=chat.configuration("cpu", default)["buildImage"])
-            baseline = self.path()
-            self.config.update(buildImage=chat.configuration("cpu", custom)["buildImage"])
-            self.assertIn("set -- et-xmlfile xlsxwriter\n", self.config["buildImage"])
-            self.assertNotEqual(baseline, self.path())
-            self.config.update(buildImage=chat.configuration("cpu", empty)["buildImage"])
-            self.assertNotEqual(baseline, self.path())
-            with self.assertRaises(ValueError):
-                chat.python_options(["--python-packages=--index-url"])
+        if not assets.exists():
+            assets.mkdir()
+            for source in chat.HERE.iterdir():
+                if source.is_file():
+                    (assets / source.name).symlink_to(source.resolve())
+            if not (assets / "terminal.py").exists():
+                (assets / "terminal.py").symlink_to(chat.HERE.parent / "scripts/terminal.py")
+        with patch.object(chat, "HERE", assets), patch.object(chat.platform, "machine", return_value=arch):
+            config = chat.configuration("cpu")
+        self.assertEqual(config["chatArchitecture"], arch)
+        bundle = self.root / "images" / arch
+        bundle.mkdir(parents=True)
+        (bundle / "zentrale").write_bytes(("worker-" + arch).encode())
+        (bundle / "runtime").mkdir(parents=True)
+        (bundle / "runtime/busybox").touch()
+        (bundle / "kernel/boot").mkdir(parents=True)
+        (bundle / "kernel/boot/vmlinuz-test").touch()
+        release = dict(config["release"], kernel={"apk": {"arch": arch}, "version": "test"})
+        (bundle / "release.json").write_text(json.dumps(release))
+        image = runner.chat_image_path(bundle, release["fedora"], config)
+        image.touch()
+        os.utime(image, (1, 1))
+        return config, image
+
+    def test_both_bundled_cpu_images_are_available_offline_without_warmup(self):
+        for arch in ("x86_64", "aarch64"):
+            config, image = self.bundled(arch)
+            self.assertTrue(config["release"]["alpine"]["repository"].endswith("/" + arch))
+            with patch.object(runner, "resolve_alpine_release", side_effect=AssertionError), \
+                 patch.object(runner, "provision_base", side_effect=AssertionError):
+                runtime, disk, kernel = runner.ensure_ready(self.root, config, None)
+            self.assertEqual(disk, image)
+            self.assertEqual(runtime, image.parent / "runtime")
+            self.assertEqual(kernel, image.parent / "kernel/boot/vmlinuz-test")
+            self.assertFalse((self.root / "setup.lock").exists())
+
+    def test_missing_bundle_never_downloads_a_replacement(self):
+        config, image = self.bundled("x86_64")
+        image.parent.parent.rename(self.root / "missing")
+        with patch.object(runner, "resolve_alpine_release", side_effect=AssertionError), \
+             self.assertRaisesRegex(RuntimeError, "missing MicroVM bundle"):
+            runner.ensure_ready(self.root, config, None)
+
+    def test_broken_or_stale_bundle_fails_instead_of_downloading(self):
+        config, image = self.bundled("x86_64")
+        (image.parent / "zentrale").write_bytes(b"other")
+        with self.assertRaisesRegex(RuntimeError, "does not match"):
+            runner.ensure_ready(self.root, config, None)
+        image.unlink()
+        with self.assertRaisesRegex(RuntimeError, "incomplete"):
+            runner.ensure_ready(self.root, config, None)
+
+    def test_preflight_executes_the_vm_hosts_native_worker(self):
+        for arch in ("aarch64", "x86_64"):
+            _, image = self.bundled(arch)
+            with (
+                patch.object(chat, "HERE", self.root / "microvm"),
+                patch.object(chat.platform, "machine", return_value=arch),
+                patch.object(chat.runner, "prerequisites"),
+                patch.object(chat.os, "umask"),
+                patch.object(chat.os, "nice", return_value=10),
+                patch.object(chat.os, "execl", side_effect=SystemExit(0)) as launch,
+                self.assertRaises(SystemExit),
+            ):
+                chat.serve("preflight", "a" * 64, "cpu")
+            binary = image.parent / "zentrale"
+            launch.assert_called_once_with(binary, str(binary), "-vm-worker-version")
+
+    def test_mismatched_host_architecture_is_rejected_before_launch(self):
+        config, _ = self.bundled("x86_64")
+        with patch.object(runner.platform, "machine", return_value="aarch64"), \
+             self.assertRaisesRegex(runner.UnavailableError, "architecture"):
+            runner.prerequisites(config)
+
+    def test_arm_kernel_and_virt_machine(self):
+        raw = bytes(56) + b"ARM\x64" + bytes(8)
+        payload = gzip.compress(raw)
+        header = b"MZ\x00\x00zimg" + runner.struct.pack("<II", 64, len(payload)) + bytes(8) + b"gzip"
+        path = self.root / "kernel"
+        path.write_bytes(header.ljust(64, b"\x00") + payload)
+        runner.unpack_arm_kernel(path)
+        self.assertEqual(path.read_bytes(), raw)
+        path.write_bytes(b"not a kernel")
+        with self.assertRaisesRegex(RuntimeError, "ARM64"):
+            runner.unpack_arm_kernel(path)
+        with patch.object(runner, "supports_free_page_reporting", return_value=False), \
+             patch.object(runner.shutil, "which", side_effect=lambda name, **_: "/bin/" + name):
+            args = runner.virtme_arguments(self.root, path, self.root,
+                                           dict(chatImage=True, chatArchitecture="aarch64"))
+        self.assertEqual(args[args.index("--arch") + 1], "aarch64")
+        self.assertIn("/bin/qemu-system-aarch64", args)
+        self.assertNotIn("microvm", args)
 
     def test_guest_package_service_accepts_only_repository_package_names(self):
         self.assertTrue(packages.valid(["tree", "python3-devel", "gcc-c++"]))
         for name in ("--nogpgcheck", "https://example.test/a.rpm", "/tmp/a.rpm", "a.rpm", "tree\nvim"):
             self.assertFalse(packages.valid([name]))
-
-    def test_age_is_measured_from_build_even_if_used_or_refresh_fails(self):
-        path = self.path()
-        path.write_bytes(b"previous")
-        now = 2_000_000_000
-        with patch.object(runner.time, "time", return_value=now), patch.object(
-            runner, "install_fedora", side_effect=RuntimeError("offline")
-        ) as build:
-            for age in (0, 14 * 86400 - 1, 14 * 86400, 14 * 86400 + 1, -1):
-                os.utime(path, (now, now - age))
-                if 0 <= age < 14 * 86400:
-                    self.assertEqual(runner.provision_base(self.root, self.config, None, None), path)
-                    build.assert_not_called()
-                else:
-                    with self.assertRaisesRegex(RuntimeError, "offline"):
-                        runner.provision_base(self.root, self.config, None, None)
-                    self.assertEqual(path.read_bytes(), b"previous")
-            self.assertEqual(build.call_count, 3)
 
     def test_guest_disk_is_read_only_without_a_default_nic(self):
         request = dict(chatImage=True)
@@ -123,15 +175,13 @@ class ChatImageTests(unittest.TestCase):
         self.assertEqual(result, b"Zentrale MicroVM worker v2\n")
         self.assertEqual(path.stat().st_ino, prepared.st_ino)
         self.assertEqual(path.stat().st_mtime_ns, prepared.st_mtime_ns)
-        code = (
-            "from io import BytesIO; from openpyxl import Workbook, load_workbook; "
-            "f = BytesIO(); book = Workbook(); book.active['A1'] = 42; book.save(f); "
-            "assert load_workbook(f).active['A1'].value == 42; print('XLSX OK')"
-        )
         commands = [
-            "python3 -c \"" + code + "\"",
-            "uv pip install --no-cache colorama && python -c 'import colorama; print(colorama.__version__)'",
-            "dnf install tree && tree --version",
+            "test -z \"$VIRTUAL_ENV\" && test ! -e /opt/zentrale/venv && "
+            "python3 -c 'import sys; assert sys.prefix == sys.base_prefix' && "
+            "uv --offline venv .venv && .venv/bin/python -c 'import sys; assert sys.prefix != sys.base_prefix; print(\"venv OK\")'",
+            "uv pip install --python .venv/bin/python colorama",
+            ".venv/bin/python -c 'import colorama; print(\"import OK\")'",
+            "dnf install dos2unix && dos2unix -V 2>&1",
         ]
         operations = [
             json.dumps({"name": "run_shell", "arguments": json.dumps({"command": text})})
@@ -149,7 +199,7 @@ class ChatImageTests(unittest.TestCase):
         ack = b"zentrale-vm-v2\nzentrale-vm-b2\n"
         self.assertTrue(reply.startswith(ack))
         rest = reply[len(ack):]
-        for expected in ("XLSX OK", "colorama", "tree v"):
+        for expected in ("venv OK", "colorama", "import OK", "dos2unix "):
             end = 4 + int.from_bytes(rest[:4], "big")
             result = json.loads(rest[4:end])
             self.assertEqual(result["exitCode"], 0, result)

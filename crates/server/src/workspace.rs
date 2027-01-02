@@ -3,7 +3,6 @@ use super::*;
 mod local;
 mod machine;
 mod private;
-pub(crate) mod python;
 mod transport;
 pub use local::Local;
 pub(crate) use machine::{Machine, VM_START, probe, validate_machine};

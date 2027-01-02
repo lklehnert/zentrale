@@ -43,6 +43,38 @@ class StreamingTests(unittest.TestCase):
         self.job = self.control / "requests" / "job"
         self.job.mkdir(parents=True)
 
+    def test_protocol_pipe_batches_attachment_frames_and_preserves_partial_tail(self):
+        stream = streams.MailboxStream(self.job, "stdin")
+        self.assertLessEqual(stream.CHUNK_BYTES * stream.QUEUED_CHUNKS, 2 * 1024 * 1024)
+        self.assertEqual(streams.MailboxStream(self.job, "stdout").QUEUED_CHUNKS, 32)
+        payload = bytes(range(256)) * 3200 + b"tail"
+        parts = iter([payload[i:i + 8192] for i in range(0, len(payload), 8192)] + [b""])
+        with patch.object(runner.os, "read", side_effect=lambda fd, size: next(parts)), \
+             patch.object(runner.select, "select", return_value=([0], [], [])):
+            runner.copy_protocol_input(stream)
+        stream.close()
+        self.assertEqual(stream.sequence, 3)
+        receiver = streams.MailboxStream(self.job, "stdin")
+        self.assertEqual(b"".join(iter(receiver.read, b"")), payload)
+
+    def test_interactive_request_flushes_while_input_pipe_remains_open(self):
+        source, sink = os.pipe()
+        self.addCleanup(os.close, source)
+        stream = streams.MailboxStream(self.job, "stdin")
+        receiver = streams.MailboxStream(self.job, "stdin")
+        thread = threading.Thread(target=runner.copy_protocol_input, args=(stream, source))
+        thread.start()
+        try:
+            os.write(sink, b"request\n")
+            deadline = time.monotonic() + 1
+            while (chunk := receiver.read()) is None and time.monotonic() < deadline:
+                time.sleep(0.001)
+            self.assertEqual(chunk, b"request\n")
+        finally:
+            os.close(sink)
+            thread.join(timeout=1)
+        self.assertFalse(thread.is_alive())
+
     def test_terminal_uses_authenticated_socket_in_both_directions(self):
         (self.job / "request.json").write_text('{"terminalStream": true}')
         stream_file = self.control / "streams.py"
