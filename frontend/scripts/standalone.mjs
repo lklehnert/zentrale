@@ -1491,7 +1491,8 @@ try {
     JSON.parse(requests.at(-1).messages.at(-1).content.at(-1).text),
   ).toEqual({
     filename: "résumé.txt",
-    content: payload,
+    size: Buffer.byteLength(payload),
+    mime_type: "text/plain",
     vm_path: "$ZENTRALE_INPUTS/1/r_sum_.txt",
   });
   const archive = "/transcript-export/" + id;
@@ -2255,7 +2256,7 @@ try {
     JSON.parse(requests.at(-1).messages.at(-1).content).error,
   ).toBeTruthy();
   await api("setHumanizer", { choice: {} });
-  // This request exceeds curl's config line length limit.
+  // Large text attachments must stay out of the model request.
   const length = 11 * 1024 * 1024;
   const large = Buffer.alloc(length, 65);
   expect(
@@ -2279,10 +2280,14 @@ try {
   await expect
     .poll(async () => (await suspended()).messages.length, { timeout: 15000 })
     .toBe(6);
-  expect(
-    JSON.parse(requests.at(-1).messages.at(-1).content.at(-1).text).content
-      .length,
-  ).toBe(length);
+  const largeParts = requests.at(-1).messages.at(-1).content;
+  expect(JSON.stringify(largeParts).length).toBeLessThan(512);
+  expect(JSON.parse(largeParts.at(-1).text)).toEqual({
+    filename: "example.txt",
+    size: length,
+    mime_type: "text/plain",
+    vm_path: "$ZENTRALE_INPUTS/1/example.txt",
+  });
   const historyId = "history-overflow";
   const goalObjective =
     "Vergleiche fünf Messreihen mit der Referenz. Dokumentiere den Aufbau, die Ausgangswerte und alle Abweichungen. Prüfe, welche Ergebnisse sich wiederholen, und halte die Belege zusammen mit den noch offenen Fragen fest.";
@@ -3950,23 +3955,28 @@ try {
             process.exit(0);
           }
         }
-        if (prompt === "Bild prüfen" || prompt === "Bild erneut prüfen") {
-          const original = body.messages.find(({role, content}) =>
-            role === "user" && Array.isArray(content) && content[0]?.text === "Bild prüfen");
-          const images = original?.content.filter(part => part.type === "image_url") ?? [];
-          const hasImage = images.length === 1 && images[0].image_url.url.startsWith("data:image/png;base64,");
-          const hasPath = original?.content.some(part => part.text?.includes("$ZENTRALE_INPUTS"));
-          message.content = hasImage && hasPath === (prompt === "Bild prüfen")
-            ? "Bild im Kontext" : "Bildkontext fehlt";
-        }
         const hasShell = body.tools?.some(tool => tool.function.name === "run_shell");
+        if (prompt === "Test" || prompt === "Bild prüfen") {
+          const parts = last.content;
+          if (!hasShell || parts.length !== 2 || parts.some(p => p.type !== "text")) throw Error();
+          const ref = JSON.parse(parts[1].text);
+          const file = prompt === "Test" ? "Start.txt" : "Beispiel.png";
+          if (ref.vm_path !== "$ZENTRALE_INPUTS/1/" + file || "content" in ref) throw Error();
+        }
+        if (prompt === "Bild erneut prüfen") {
+          const old = body.messages.find(m => m.role === "user" && m.content === "Bild prüfen");
+          if (!old || /image_url|file_data|ZENTRALE_INPUTS/.test(JSON.stringify(body.messages))) throw Error();
+          message.content = "Keine alten Bilddaten";
+        }
         if (last.content === "Websuche testen" && hasShell) throw Error("A chat without a VM must not offer a shell");
         if (last.content.startsWith?.("Webseite testen") &&
             (hasShell || !body.tools.some(tool => tool.function.name === "web_fetch"))) throw Error("Expected a VM-free web reader");
         if (last.content === "Führe den Testbefehl aus" && !hasShell) {
           message.content = "Wähle eine Maschine oder einen Pool für die MicroVM.";
         }
-        const tool = last.content === "Websuche testen" ? ["web_search",{query:"Test"}]
+        const tool = prompt === "Bild prüfen"
+          ? ["run_shell", {command:'wc -c < "$ZENTRALE_INPUTS/1/Beispiel.png"'}]
+          : last.content === "Websuche testen" ? ["web_search",{query:"Test"}]
           : last.content === "Fehlschlagende Websuche testen" ? ["web_search",{query:"Nicht erreichbar"}]
           : last.content === "Webseite testen, intern" ? ["web_fetch",{url:"http://127.0.0.1/"}]
           : last.content === "Webseite testen, öffentlich" ? ["web_fetch",{url:"https://example.com/?fixture=example"}]
@@ -3986,6 +3996,9 @@ try {
               ? output.results[0].snippet
               : "Befehl abgeschlossen: " + output.exitCode);
           }
+        }
+        if (last.role === "tool" && body.messages.at(-2).tool_calls?.[0]?.function.arguments.includes("Beispiel.png")) {
+          message.content = "Bildgröße in der VM: " + JSON.parse(last.content).output.trim();
         }
         const calls = last.content === "Zwei Websuchen testen"
           ? [["first-search", "web_search", {query:"Test"}], ["second-search", "web_search", {query:"Nicht erreichbar"}]]
@@ -4064,7 +4077,24 @@ try {
       expect
         .poll(async () => (await snapshot()).messages[0]?.content)
         .toBe(text);
+    await expect
+      .poll(async () => (await snapshot()).agent.error)
+      .toContain("Für Anhänge brauchst du eine MicroVM");
+    expect((await snapshot()).agentInputs).toMatchObject([
+      { status: "blocked", attachments: [{ name: "Start.txt" }] },
+    ]);
+    await api("setTargetGrants", {
+      id: account.id,
+      targets: ["machine:vm-fixture"],
+    });
+    await ownerApi("setConversationTarget", {
+      id: ownerChat,
+      target: "machine:vm-fixture",
+    });
+    await ownerApi("resumeInputs", { agentId: ownerChat });
     await answer("Test, eigene Verbindung");
+    await ownerApi("setConversationTarget", { id: ownerChat, target: "" });
+    await api("setTargetGrants", { id: account.id, targets: [] });
     expect(
       (await ownerApi("conversationModels", { id: ownerChat }))
         .conversationModels.main.reasoningLevel,
@@ -4128,35 +4158,6 @@ try {
     expect(retry.agent.error).toBe("");
     await answer("Fehlerhaften Aufruf wiederholen, eigene Verbindung");
 
-    const picture = Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jA1kAAAAASUVORK5CYII=",
-      "base64",
-    );
-    const uploadPicture = await ownerContext.request.post(
-      `/attachments/${ownerChat}/picture?name=Beispiel.png`,
-      { data: picture, headers: { Origin: baseURL } },
-    );
-    expect(uploadPicture.ok()).toBe(true);
-    await ownerApi("submitInput", {
-      ...send,
-      agentId: ownerChat,
-      id: "picture-first",
-      text: "Bild prüfen",
-      attachmentIds: ["picture"],
-    });
-    await answer("Bild im Kontext");
-    await prompt("picture-follow-up", "Bild erneut prüfen");
-    await expect
-      .poll(async () => {
-        const current = await snapshot();
-        return current.agent.status === "idle" &&
-          current.messages[1]?.content === "Bild erneut prüfen"
-          ? current.messages[0]?.content
-          : null;
-      })
-      .toBe("Bild im Kontext");
-    expect(workerPids()).toEqual([]);
-
     await prompt("vm", "Führe den Testbefehl aus");
     await expect
       .poll(async () => (await snapshot()).messages[0]?.content)
@@ -4176,6 +4177,34 @@ try {
       id: ownerChat,
       target: "machine:vm-fixture",
     });
+    const picture = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jA1kAAAAASUVORK5CYII=",
+      "base64",
+    );
+    const uploadPicture = await ownerContext.request.post(
+      `/attachments/${ownerChat}/picture?name=Beispiel.png`,
+      { data: picture, headers: { Origin: baseURL } },
+    );
+    expect(uploadPicture.ok()).toBe(true);
+    await ownerApi("submitInput", {
+      ...send,
+      agentId: ownerChat,
+      id: "picture-first",
+      text: "Bild prüfen",
+      attachmentIds: ["picture"],
+    });
+    await answer("Bildgröße in der VM: " + picture.length);
+    await prompt("picture-follow-up", "Bild erneut prüfen");
+    await expect
+      .poll(async () => {
+        const current = await snapshot();
+        return current.agent.status === "idle" &&
+          current.messages[1]?.content === "Bild erneut prüfen"
+          ? current.messages[0]?.content
+          : null;
+      })
+      .toBe("Keine alten Bilddaten");
+
     await prompt("vm-selected", "Führe den Testbefehl aus");
     await answer("Befehl abgeschlossen: 0");
     expect(workerPids()).not.toEqual([]);

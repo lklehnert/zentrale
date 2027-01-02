@@ -466,6 +466,14 @@ impl Session {
         endpoint: Arc<endpoint::Endpoint>,
         machine: Option<&workspace::PrivateWorkspace>,
     ) -> Result<Completion> {
+        if !self.files.is_empty()
+            && !machine
+                .map(|vm| vm.has_target(db))
+                .transpose()?
+                .unwrap_or(false)
+        {
+            return Err(Error::ActionRequired(files::VM_REQUIRED));
+        }
         let humanizer = if self.private {
             tools::permitted_private(
                 db,
@@ -477,19 +485,10 @@ impl Session {
             None
         };
         let mut history = self.history.clone();
-        let pdf_bytes = self.files.iter().map(|(_, file)| file.pdf_bytes()).sum();
-        let has_vm = pdf_bytes > 0
-            && machine
-                .map(|vm| vm.has_target(db))
-                .transpose()?
-                .unwrap_or(false);
-        let mut inputs = files::Inputs::for_turn(pdf_bytes, &endpoint, has_vm)?;
+        let mut inputs = files::Inputs::default();
         for (index, file) in &self.files {
             let item = &mut history[*index];
-            let mut parts = Vec::new();
-            if !text(item, "content").trim().is_empty() {
-                parts.push(json!({"type":"text","text":item["content"]}));
-            }
+            let mut parts = files::text_parts(item);
             inputs.append(&mut parts, file.clone());
             item["content"] = parts.into();
         }
@@ -852,6 +851,33 @@ mod tests {
         private.finish(Some("ok"));
         assert!(private.files.is_empty() && private.bytes == 0);
     }
+    #[test]
+    fn private_attachment_waits_for_a_vm_and_retries_with_only_a_reference() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE settings(name,value)")
+            .unwrap();
+        let endpoint = Arc::new(endpoint::Endpoint::default());
+        let mut chat = Session::new("", "fixture", "", vec![], Network::Vpn, true);
+        let frame = json!({"type":"question","id":"a","text":"",
+            "file":{"name":"test.txt","data":"c2VjcmV0"}});
+        assert!(matches!(chat.accept(frame), Ok(Action::Run)));
+        assert!(matches!(
+            chat.completion(&db, endpoint.clone(), None),
+            Err(Error::ActionRequired(files::VM_REQUIRED))
+        ));
+        chat.fail(files::VM_REQUIRED);
+        assert!(matches!(
+            chat.accept(json!({"type":"retry","id":"a"})),
+            Ok(Action::Run)
+        ));
+        let vm = workspace::PrivateWorkspace::new("user", "machine:test");
+        let req = chat.completion(&db, endpoint, Some(&vm)).unwrap();
+        let (entry, file) = req.inputs.iter().next().unwrap();
+        assert_eq!(entry.name, "test.txt");
+        assert_eq!(file.bytes(), b"secret");
+        assert_eq!(chat.history[0]["content"], "");
+    }
+
     #[test]
     fn private_steering_stays_in_one_socket() {
         let mut chat = Session::new("", "gpt-5.3", "", vec![], Network::Vpn, true);

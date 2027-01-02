@@ -1,7 +1,6 @@
 //! Only bytes assigned to this conversation can be read or exported.
 use super::*;
 use axum::extract::{Path, Query};
-use base64ct::{Base64, Encoding};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{self, Write},
@@ -191,46 +190,37 @@ async fn download(
     .await
 }
 
-fn image_part(kind: &str, bytes: &[u8]) -> Value {
-    let data = format!("data:{kind};base64,{}", Base64::encode_string(bytes));
-    json!({"type":"image_url","image_url":{"url":data}})
-}
+pub const VM_REQUIRED: &str = "Für Anhänge brauchst du eine MicroVM. Wähle eine Maschine oder einen Pool und versuche es erneut.";
 
-fn text_parts(message: &Value) -> Vec<Value> {
-    match message["content"].as_str().filter(|s| !s.is_empty()) {
-        Some(content) => vec![json!({"type":"text","text":content})],
-        None => Vec::new(),
-    }
-}
-
+// Only active messages own files in this turn's temporary VM directory.
+// Never replay a previous turn's files or expose stale paths to the model.
 pub fn hydrate(
     db: &Connection,
     agent: &str,
     history: &mut [Value],
-    endpoint: &endpoint::Endpoint,
     has_vm: bool,
 ) -> Result<Inputs> {
-    let pdf_bytes = history
-        .iter()
-        .filter(|message| message["active"] == 1)
-        .flat_map(|message| message["attachments"].as_array().into_iter().flatten())
-        .filter(|file| file["mimeType"] == "application/pdf")
-        .filter_map(|file| file["size"].as_u64())
-        .sum::<u64>();
-    let mut inputs = Inputs::for_turn(pdf_bytes as usize, endpoint, has_vm)?;
-    for message in history.iter_mut().filter(|message| message["active"] == 1) {
-        message["content"] = active_content(db, agent, message, &mut inputs)?;
-    }
-    let mut images = RecentImages {
-        bytes: (attachments::MAX_TOTAL as usize - inputs.bytes())
-            .min(attachments::MAX_FILE as usize),
-        count: attachments::MAX_FILES - inputs.iter().len(),
-    };
-    // History arrives newest first. Give prior user images the remaining
-    // room after the active inputs. Only active files go to a VM.
+    let mut inputs = Inputs::default();
     for message in history {
-        if message["active"] != 1 && message["role"] == "user" {
-            images.hydrate(db, agent, message)?;
+        if message["active"] == 1
+            && let Some(files) = message["attachments"].as_array().filter(|v| !v.is_empty())
+        {
+            if !has_vm {
+                return Err(Error::ActionRequired(VM_REQUIRED));
+            }
+            let mut parts = text_parts(message);
+            for file in files {
+                if let Some((name, bytes)) =
+                    load(db, agent, text(file, "id"), attachments::MAX_FILE as usize)?
+                {
+                    inputs.append(&mut parts, Input::new(name, bytes));
+                } else {
+                    let unavailable =
+                        json!({"filename":file["name"],"error":"Attachment unavailable."});
+                    parts.push(json!({"type":"text","text":unavailable.to_string()}));
+                }
+            }
+            message["content"] = parts.into();
         }
         if let Some(message) = message.as_object_mut() {
             message.remove("active");
@@ -240,67 +230,10 @@ pub fn hydrate(
     Ok(inputs)
 }
 
-fn active_content(
-    db: &Connection,
-    agent: &str,
-    message: &Value,
-    inputs: &mut Inputs,
-) -> Result<Value> {
-    let Some(files) = message["attachments"].as_array().filter(|v| !v.is_empty()) else {
-        return Ok(message["content"].clone());
-    };
-    let mut parts = text_parts(message);
-    for file in files {
-        if let Some((name, bytes)) =
-            load(db, agent, text(file, "id"), attachments::MAX_FILE as usize)?
-        {
-            inputs.append(&mut parts, Input::new(name, bytes));
-        } else {
-            let unavailable = json!({"filename":file["name"],"error":"Attachment unavailable."});
-            parts.push(json!({"type":"text","text":unavailable.to_string()}));
-        }
-    }
-    Ok(parts.into())
-}
-
-struct RecentImages {
-    bytes: usize,
-    count: usize,
-}
-
-impl RecentImages {
-    fn hydrate(&mut self, db: &Connection, agent: &str, message: &mut Value) -> Result<()> {
-        let Some(files) = message["attachments"]
-            .as_array()
-            .filter(|files| !files.is_empty())
-        else {
-            return Ok(());
-        };
-        let mut parts = text_parts(message);
-        let start = parts.len();
-        for file in files {
-            if self.count == 0 || self.bytes == 0 {
-                break;
-            }
-            if !text(file, "mimeType").starts_with("image/") {
-                continue;
-            }
-            let Some((name, bytes)) = load(db, agent, text(file, "id"), self.bytes)? else {
-                continue;
-            };
-            let kind = mime(&name, &bytes);
-            if kind.starts_with("image/") {
-                let description = json!({"filename":name});
-                parts.push(json!({"type":"text","text":description.to_string()}));
-                parts.push(image_part(kind, &bytes));
-                self.bytes -= bytes.len();
-                self.count -= 1;
-            }
-        }
-        if parts.len() > start {
-            message["content"] = parts.into();
-        }
-        Ok(())
+pub fn text_parts(message: &Value) -> Vec<Value> {
+    match message["content"].as_str().filter(|s| !s.trim().is_empty()) {
+        Some(content) => vec![json!({"type":"text","text":content})],
+        None => Vec::new(),
     }
 }
 

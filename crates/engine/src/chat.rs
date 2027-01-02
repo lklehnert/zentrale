@@ -100,34 +100,14 @@ fn content(value: &Value) -> Result<Value> {
     let parts = value
         .as_array()
         .ok_or_else(|| bad("invalid message content"))?;
-    let images = parts.iter().any(|p| p["type"] == "input_image");
     let mut plain = String::new();
-    let mut mixed = Vec::new();
     for p in parts {
         match text(&p["type"]) {
-            "input_text" | "output_text" | "text" => {
-                let chunk = text(&p["text"]);
-                if images {
-                    mixed.push(json!({"type":"text","text":chunk}))
-                } else {
-                    plain.push_str(chunk)
-                }
-            }
-            "input_image" => {
-                let url = text(&p["image_url"]);
-                if !url.starts_with("data:image/") {
-                    return Err(bad("only inline image inputs are supported"));
-                }
-                mixed.push(json!({"type":"image_url","image_url":{"url":url}}));
-            }
+            "input_text" | "output_text" | "text" => plain.push_str(text(&p["text"])),
             _ => return Err(bad("unsupported message content")),
         }
     }
-    Ok(if images {
-        Value::Array(mixed)
-    } else {
-        Value::String(plain)
-    })
+    Ok(Value::String(plain))
 }
 
 // Only app-server developer instructions identify a private turn. User
@@ -432,6 +412,20 @@ pub fn response(model: &str, raw: &str, registry: &str, id: &str, stream: bool) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inline_attachments_cannot_cross_the_provider_bridge() {
+        for kind in ["input_image", "input_file"] {
+            let req = json!({"model":"m","input":[{"role":"user",
+                "content":[{"type":kind,"image_url":"data:image/png;base64,xyz"}]}]});
+            assert_eq!(
+                request(&req.to_string(), "m", "", false)
+                    .unwrap_err()
+                    .status,
+                400
+            );
+        }
+    }
 
     #[test]
     fn private_tool_scope_and_stream_require_the_correct_instructions() {

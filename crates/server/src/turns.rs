@@ -408,7 +408,7 @@ fn prepare(app: &Service, agent: &str) -> Result<Option<(Completion, String)>> {
         text(&a, "nativeEndpoint"),
         Some(text(&a, "chatOwnerId")),
     )?;
-    let inputs = files::hydrate(&tx, agent, &mut history, &endpoint, workspace.is_some())?;
+    let inputs = files::hydrate(&tx, agent, &mut history, workspace.is_some())?;
     let prompt = tx
         .query_row(
             "SELECT value FROM settings WHERE name='short_chat_system_prompt'",
@@ -1453,6 +1453,6 @@ mod retry_tests {
         )
         .await;
         let error = result.unwrap_err().message();
-        assert!(error.contains("413") && error.contains("Anhänge"));
+        assert!(error.contains("413") && error.contains("Kürze die Nachricht"));
     }
 }

@@ -1,4 +1,8 @@
-# Chat attachments: backend contract
+# Chat attachments in the reference release
+
+For the current Rust service, see [Model tools](rust.md#model-tools).
+Every provider uses VM file references for user attachments.
+The contract below describes the earlier backend.
 
 ## HTTP (authenticated session, same origin)
 

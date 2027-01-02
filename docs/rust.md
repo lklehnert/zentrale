@@ -348,18 +348,22 @@ or loaded as a Goose profile.
 
 ## Model tools
 
-Uploads are available to `run_shell` under `$ZENTRALE_INPUTS`. Each
-attachment has its own numbered directory, and the model receives the
-exact path with the message. A VM starts when a tool needs it. The worker
-copies the files from the active input into its temporary memory, where
-they last for the turn. Use the persistent working directory for edits
-and copies you want to keep. Text and images can also enter the model
-request directly. For Chat Completions, PDFs up to 4 MiB combined across
-the active inputs are included directly. Larger sets and all PDFs on the
-ChatGPT plan require a VM. The model receives file references and can read
-selected pages with the included Poppler tools. Other binary uploads enter
-the request as file references. Uploads to the VM have a five-minute limit
-and each chunk must finish within 45 seconds.
+All user attachments in regular and private chats require a MicroVM, including
+text files, images and PDFs of any size within the upload limits. This applies to
+every provider, including the ChatGPT plan. Uploading a file leaves the VM
+stopped. If the chat has no available VM target, Zentrale pauses the request
+before contacting the provider. Choose a machine or pool and retry the input.
+
+The model receives the filename, detected MIME type, size in bytes and a path
+such as `$ZENTRALE_INPUTS/1/report.pdf`. Each file has a numbered directory.
+When a tool first needs the VM, the worker stages the current inputs in
+temporary storage for this turn. The model can use `run_shell` to inspect
+the files, for example with `pdftotext -layout` for selected PDF pages.
+Tool output becomes part of the model context. The original uploads stay
+out of the model request, including on retries and follow-up questions.
+For later turns, save working copies in the persistent workspace or attach
+the files again. VM transfers have a five-minute limit and each chunk must
+finish within 45 seconds.
 
 Regular and private chats use `deliver_file` to send a download. Supply
 a filename and a relative `path` to a regular file in the VM workspace.
@@ -606,9 +610,8 @@ ordinary chats, live replies, steering, queued delivery, retry, pinning,
 renaming and account memories run in Rust. New local conversations can
 branch at a user message. Editing a message creates an independent branch
 and submits the change atomically. Uploaded files belong to the conversation.
-The service sends attachments with the active input. Regular chats also send
-recent user images in the model history, within the attachment limits. The
-authenticated offline export includes referenced files, tool activities and changes.
+The VM receives the active input’s attachments on demand. The authenticated
+offline export includes referenced files, tool activities and changes.
 
 The service expires local conversations before resuming work on startup,
 and checks again hourly.

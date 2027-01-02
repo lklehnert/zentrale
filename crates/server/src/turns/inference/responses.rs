@@ -22,11 +22,15 @@ pub(super) fn request(chat: &Value) -> Result<Value> {
                 if let Some(text) = content.as_str().filter(|s| !s.is_empty()) {
                     input.push(json!({"type":"message","role":role,"content":text}));
                 } else if let Some(parts) = content.as_array() {
-                    let parts = parts.iter().map(|part| match crate::text(part, "type") {
-                        "text" => Ok(json!({"type":"input_text","text":part["text"]})),
-                        "image_url" => Ok(json!({"type":"input_image","image_url":part["image_url"]["url"],"detail":"auto"})),
-                        _ => Err(bad),
-                    }).collect::<std::result::Result<Vec<_>, _>>()?;
+                    let parts = parts
+                        .iter()
+                        .map(|part| {
+                            if part["type"] != "text" || !part["text"].is_string() {
+                                return Err(bad);
+                            }
+                            Ok(json!({"type":"input_text","text":part["text"]}))
+                        })
+                        .collect::<std::result::Result<Vec<_>, _>>()?;
                     input.push(json!({"type":"message","role":role,"content":parts}));
                 } else if role != "assistant" || !(content.is_null() || content.is_string()) {
                     return Err(bad.into());
@@ -144,21 +148,36 @@ pub(super) fn reply(event: &Value) -> std::result::Result<Reply, Failure> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::files;
 
     #[test]
-    fn response_keeps_tools_and_image_history_between_rounds() {
+    fn response_keeps_vm_references_and_tools_between_rounds() {
+        let mut inputs = files::Inputs::default();
+        let mut parts = vec![json!({"type":"text","text":"Describe this"})];
+        inputs.append(
+            &mut parts,
+            files::Input::new("one.png".into(), b"\x89PNG\r\n\x1a\nsecret".to_vec()),
+        );
         let chat = json!({"model":"example","messages":[
             {"role":"system","content":"Use tools as needed."},
-            {"role":"user","content":[{"type":"text","text":"Describe this"},{"type":"image_url","image_url":{"url":"data:image/png;base64,xyz"}}]},
-            {"role":"assistant","content":null,"tool_calls":[{"id":"call_one","function":{"name":"web_search","arguments":"{\"query\":\"example\"}"}}]},
+            {"role":"user","content":parts},
+            {"role":"assistant","content":null,"tool_calls":[{"id":"call_one","function":{"name":"run_shell","arguments":"{\"command\":\"file sample\"}"}}]},
             {"role":"tool","tool_call_id":"call_one","content":"Found."}
-        ],"tools":[{"function":{"name":"web_search","description":"Search","parameters":{"type":"object"}}}]});
+        ],"tools":[{"function":{"name":"run_shell","description":"Shell","parameters":{"type":"object"}}}]});
         let body = request(&chat).unwrap();
         assert_eq!(body["instructions"], "Use tools as needed.");
-        assert_eq!(body["input"][0]["content"][1]["type"], "input_image");
+        let reference = &body["input"][0]["content"][1];
+        assert_eq!(reference["type"], "input_text");
+        assert!(
+            reference["text"]
+                .as_str()
+                .unwrap()
+                .contains("$ZENTRALE_INPUTS/1/one.png")
+        );
+        assert!(!body.to_string().contains("base64"));
         assert_eq!(body["input"][1]["namespace"], "zentrale");
         assert_eq!(body["input"][2]["call_id"], "call_one");
-        assert_eq!(body["tools"][0]["tools"][0]["name"], "web_search");
+        assert_eq!(body["tools"][0]["tools"][0]["name"], "run_shell");
         assert_eq!(body["store"], false);
         assert!(body.get("max_output_tokens").is_none());
     }

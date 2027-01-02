@@ -1,5 +1,6 @@
 //! Store and serve attachment bytes in bounded chunks.
 use super::*;
+use base64ct::{Base64, Encoding};
 use hyper::body::{Body, Frame};
 use rusqlite::{MAIN_DB, blob::Blob};
 use std::{

@@ -85,7 +85,7 @@ impl Failure {
             }
             Self::Http(425) => "Der Modellanbieter ist noch nicht bereit.",
             Self::Http(413) => {
-                "Die Anfrage ist für den Modellanbieter zu groß (HTTP 413). Kürze den Verlauf oder sende weniger oder kleinere Anhänge."
+                "Die Anfrage ist für den Modellanbieter zu groß (HTTP 413). Kürze die Nachricht oder starte einen neuen Chat."
             }
             Self::Http(429) => "Der Modellanbieter begrenzt derzeit die Anfragen.",
             Self::Http(400..=499) | Self::Rejected => {
